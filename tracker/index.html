@@ -5074,7 +5074,7 @@ G.imports = { templates: T, download: download };
 (function () {
 'use strict';
 var G = window.GHX, U = G.util, h = U.h, add = U.add;
-var ui = { per: 'month', m: '', from: '', to: '' };
+var ui = { per: 'fy', m: '', from: '', to: '' };
 G.registerGroup({ id: 'home', label: 'Home' }, 'ops');
 G.registerTab({ id: 'home', label: 'Company dashboard', group: 'home', def: { admin: 3, director: 1, pm: 1, manager: 1, staff: 1 } }, render);
 
@@ -5455,8 +5455,8 @@ function widgets(o) {
 /* A role's layout: {show:[ids in order], per:'month'|'fy'}. Falls back to the "All roles" layout, then to everything. */
 function layoutFor(role) {
   var d = (G.cfg() || {}).dash || {}, L = (d.roles || {})[role] || d.all || null, ids = widgets({}).map(function (w) { return w.id; });
-  if (!L || !Array.isArray(L.show)) return { show: ids.slice(), per: (L && L.per) || 'month', custom: false };
-  return { show: L.show.filter(function (x) { return ids.indexOf(x) >= 0; }), per: L.per || 'month', custom: true, from: (d.roles || {})[role] ? role : 'all' };
+  if (!L || !Array.isArray(L.show)) return { show: ids.slice(), per: (L && L.per) || 'fy', custom: false };
+  return { show: L.show.filter(function (x) { return ids.indexOf(x) >= 0; }), per: L.per || 'fy', custom: true, from: (d.roles || {})[role] ? role : 'all' };
 }
 function isAdmin() { return G.role() === 'admin' && X().db; }
 function customiser() {
@@ -5465,7 +5465,7 @@ function customiser() {
   if (!ui.cTiles) ui.cTiles = JSON.parse(JSON.stringify(d.tiles || {}));
   var all = widgets({}), ids = all.map(function (w) { return w.id; });
   var show = cur && Array.isArray(cur.show) ? cur.show.filter(function (x) { return ids.indexOf(x) >= 0; }) : (target !== 'all' && d.all && Array.isArray(d.all.show) ? d.all.show.slice() : ids.slice());
-  var draft = ui.cDraft && ui.cDraft.t === target ? ui.cDraft : (ui.cDraft = { t: target, show: show, per: (cur && cur.per) || (d.all && d.all.per) || 'month' });
+  var draft = ui.cDraft && ui.cDraft.t === target ? ui.cDraft : (ui.cDraft = { t: target, show: show, per: (cur && cur.per) || (d.all && d.all.per) || 'fy' });
   var order = draft.show.concat(ids.filter(function (x) { return draft.show.indexOf(x) < 0; }));
   var byId = {}; all.forEach(function (w) { byId[w.id] = w; });
   var move = function (id, dir) { var a = draft.show, i = a.indexOf(id), j = i + dir; if (i < 0 || j < 0 || j >= a.length) return; a.splice(i, 1); a.splice(j, 0, id); U.rerender(); };
@@ -5489,7 +5489,7 @@ function customiser() {
   };
   var tSel = h('select', { 'aria-label': 'Layout for', onchange: function (e) { ui.cTarget = e.target.value; ui.cDraft = null; U.rerender(); } },
     [['all', 'All roles (default)']].concat(G.ROLES.map(function (r) { return [r.id, r.label + ((d.roles || {})[r.id] ? ' · own layout' : '')]; })).map(function (r) { return h('option', { value: r[0], selected: r[0] === target ? true : null, text: r[1] }); }));
-  var pSel = h('select', { 'aria-label': 'Opens on', onchange: function (e) { draft.per = e.target.value; } }, [['month', 'This month'], ['fy', 'Financial year to date'], ['range', 'Month to date (date range)']].map(function (r) { return h('option', { value: r[0], selected: r[0] === draft.per ? true : null, text: r[1] }); }));
+  var pSel = h('select', { 'aria-label': 'Opens on', onchange: function (e) { draft.per = e.target.value; } }, [['fy', 'Financial year to date'], ['month', 'This month'], ['range', 'Month to date (date range)']].map(function (r) { return h('option', { value: r[0], selected: r[0] === draft.per ? true : null, text: r[1] }); }));
   return h('div', { class: 'hd-card hd-cz' }, h('h3', { text: 'Customise the dashboard' }),
     h('p', { class: 'sub', text: 'Choose what each role sees and in what order. A role without its own layout uses "All roles". Each person still only sees numbers from pages their role can open.' }),
     h('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, U.lab('Layout for', tSel), U.lab('Opens on', pSel)),
@@ -5508,9 +5508,9 @@ var NEEDS = { ord: 'sdocs', feed: 'dash', wet: 'dash', sales: 'sdocs', coll: 're
 function render(v) {
   U.offlineNote(v);
   var L = layoutFor(G.role());
-  if (!ui.userPer && ui.lastDef !== (L.per || 'month')) { ui.per = ui.lastDef = L.per || 'month'; }
+  if (!ui.userPer && ui.lastDef !== (L.per || 'fy')) { ui.per = ui.lastDef = L.per || 'fy'; }
   var o = collect(), cfg = G.cfg() || {}, hr = new Date().getHours();
-  var seg = h('div', { class: 'hd-seg', role: 'group', 'aria-label': 'Period' }, [['month', 'Month'], ['fy', 'Financial year'], ['range', 'Dates']].map(function (p) { return h('button', { type: 'button', class: ui.per === p[0] ? 'on' : null, 'aria-pressed': ui.per === p[0] ? 'true' : 'false', onclick: function () { ui.per = p[0]; ui.userPer = true; if (p[0] === 'range' && !ui.from) { var R = rng(); ui.from = R[0]; ui.to = R[1]; } U.rerender(); } }, p[1]); }));
+  var seg = h('div', { class: 'hd-seg', role: 'group', 'aria-label': 'Period' }, [['fy', 'Financial year'], ['month', 'Month'], ['range', 'Dates']].map(function (p) { return h('button', { type: 'button', class: ui.per === p[0] ? 'on' : null, 'aria-pressed': ui.per === p[0] ? 'true' : 'false', onclick: function () { ui.per = p[0]; ui.userPer = true; if (p[0] === 'range' && !ui.from) { var R = rng(); ui.from = R[0]; ui.to = R[1]; } U.rerender(); } }, p[1]); }));
   var mIn = ui.per === 'range' ? h('span', { class: 'row', style: 'gap:6px;margin:0' }, h('input', { type: 'date', value: rng()[0], 'aria-label': 'From date', onchange: function (e) { ui.from = e.target.value; U.rerender(); } }), h('span', { class: 'muted', text: 'to' }), h('input', { type: 'date', value: rng()[1], 'aria-label': 'To date', onchange: function (e) { ui.to = e.target.value; U.rerender(); } }))
     : ui.per === 'fy' ? h('select', { 'aria-label': 'Financial year', onchange: function (e) { ui.m = e.target.value; U.rerender(); } }, (function () { var out = [], y = +fyStart(today().slice(0, 7)).slice(0, 4); for (var i = 0; i < 5; i++) { var s0 = y - i, end = (s0 + 1) + '-06', val = i === 0 ? '' : end; out.push(h('option', { value: val, selected: (ui.m || '') === val || (i === 0 && !ui.m) ? true : null, text: 'FY ' + s0 + '/' + String(s0 + 1).slice(2) + (i === 0 ? ' (to date)' : '') })); } return out; })())
     : h('input', { type: 'month', value: mo(), 'aria-label': 'Month', onchange: function (e) { ui.m = e.target.value || ''; U.rerender(); } });
