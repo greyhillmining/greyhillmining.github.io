@@ -1,72 +1,125 @@
-/* Greyhill Tracker (website copy): "Open company data".
- * The company's data is published only as company-data.enc, locked with AES-256-GCM using a key made
- * from the company password (PBKDF2-SHA-256). Entering the password downloads, unlocks and loads it
- * into this browser's own database. Without the password the file is unreadable. */
+/* Greyhill Tracker (website copy): login page.
+ * The company's data is published only as company-data.enc. The data is locked (AES-256-GCM) with a random
+ * data key, and that key is locked again once per person with a key made from their own password
+ * (PBKDF2-SHA-256). Signing in with a username and password unlocks it and loads it into this browser.
+ * Signing out wipes this browser's copy. Without a valid login the file is unreadable. */
 (function () {
   'use strict';
   var L = window.GHLocal; if (!L || !window.crypto || !crypto.subtle) return;
-  var FLAG = 'gh.companyData';
-  function ls(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
+  var K = { user: 'gh.userName', role: 'gh.role', login: 'gh.login', at: 'gh.companyData' };
+  function ls(k, v) { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { return null; } }
   function el(tag, a, kids) { var e = document.createElement(tag); Object.keys(a || {}).forEach(function (k) { if (k === 'text') e.textContent = a[k]; else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), a[k]); else e.setAttribute(k, a[k]); }); (kids || []).forEach(function (c) { if (c) e.appendChild(c); }); return e; }
   function b64(s) { var b = atob(s), u = new Uint8Array(b.length); for (var i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
-  function unlock(pass) {
-    return fetch('company-data.enc', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('No company data has been published yet.'); return r.json(); }).then(function (box) {
-      return crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']).then(function (base) {
-        return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(box.salt), iterations: box.iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-      }).then(function (key) {
-        return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(box.iv) }, key, b64(box.ct)).catch(function () { throw new Error('That password is not right.'); });
-      }).then(function (buf) {
-        var data = JSON.parse(new TextDecoder().decode(buf));
-        return L.importJson(data).then(function (n) { ls(FLAG, box.at || new Date().toISOString()); return { n: n, at: box.at }; });
+  function hex(buf) { return Array.prototype.map.call(new Uint8Array(buf), function (x) { return ('0' + x.toString(16)).slice(-2); }).join(''); }
+  var enc = new TextEncoder();
+  function pwKey(pass, salt, iter) {
+    return crypto.subtle.importKey('raw', enc.encode(pass), 'PBKDF2', false, ['deriveKey']).then(function (base) {
+      return crypto.subtle.deriveKey({ name: 'PBKDF2', salt: salt, iterations: iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    });
+  }
+  var BAD = 'The username or password is not right.';
+  function signIn(name, pass) {
+    var uname = name.trim().toLowerCase(), box, acct;
+    return fetch('company-data.enc', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('The company data is not available right now.'); return r.json(); }).then(function (b) {
+      box = b; return crypto.subtle.digest('SHA-256', enc.encode(uname));
+    }).then(function (h) {
+      acct = box.users && box.users[hex(h)]; if (!acct) throw new Error(BAD);
+      return pwKey(pass, b64(acct.salt), box.iter);
+    }).then(function (k) {
+      return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(acct.iv) }, k, b64(acct.wk)).catch(function () { throw new Error(BAD); });
+    }).then(function (raw) {
+      return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['decrypt']);
+    }).then(function (dk) {
+      return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(box.iv) }, dk, b64(box.ct));
+    }).then(function (buf) {
+      var data = JSON.parse(new TextDecoder().decode(buf));
+      var role = acct.role || 'staff', who = acct.name || name.trim();
+      ls(K.role, role); ls(K.user, who);
+      return L.importJson(data).then(function (n) {
+        return window.claude.use('user').then(function (u) { return u.id(); }).then(function (id) {
+          var docs = {}; docs['erp_roles/' + id] = { role: role, name: who, by: 'login' };
+          return L.importJson({ docs: docs });
+        }).then(function () {
+          ls(K.login, JSON.stringify({ u: uname, name: who, role: role, at: new Date().toISOString() }));
+          ls(K.at, box.at || new Date().toISOString());
+          return { n: n, name: who };
+        });
       });
     });
   }
+  function signOut() {
+    [K.user, K.role, K.login, K.at].forEach(function (k) { ls(k, null); });
+    var done = function () { location.reload(); };
+    try { var rq = indexedDB.deleteDatabase('greyhill-tracker'); rq.onsuccess = rq.onerror = rq.onblocked = done; setTimeout(done, 1500); } catch (e) { done(); }
+  }
+  function session() { try { return JSON.parse(ls(K.login) || 'null'); } catch (e) { return null; } }
+
   var css = el('style', { text:
-    '#ghOpenBtn{display:inline-flex;align-items:center;gap:6px;border:1px solid #29a9b2;background:#29a9b2;color:#fff;border-radius:999px;padding:5px 12px;font:600 12px Montserrat,system-ui,sans-serif;cursor:pointer;margin-left:8px}' +
-    '#ghOpenBtn.done{background:transparent;color:#fff;border-color:rgba(255,255,255,.35)}' +
-    '#ghOpenDlg{border:0;border-radius:14px;padding:0;max-width:420px;width:calc(100% - 32px);box-shadow:0 20px 60px rgba(0,0,0,.4);font-family:Montserrat,system-ui,sans-serif}' +
-    '#ghOpenDlg::backdrop{background:rgba(0,0,0,.55)}#ghOpenDlg .hd{background:#000;color:#fff;padding:18px 20px;border-top:4px solid #29a9b2}#ghOpenDlg .hd b{display:block;font-size:17px}#ghOpenDlg .hd span{font-size:12.5px;color:#a3abad}' +
-    '#ghOpenDlg .bd{padding:18px 20px;display:grid;gap:10px}#ghOpenDlg input{font:inherit;font-size:16px;padding:10px 12px;border:1px solid #ccd;border-radius:8px;width:100%;box-sizing:border-box}' +
-    '#ghOpenDlg .row{display:flex;gap:8px;justify-content:flex-end}#ghOpenDlg button{font:inherit;font-weight:600;border-radius:8px;padding:9px 16px;border:1px solid #ccd;background:#fff;cursor:pointer}#ghOpenDlg button.pri{background:#17808a;color:#fff;border-color:#17808a}' +
-    '#ghOpenDlg .msg{font-size:13px;min-height:18px}#ghOpenDlg .msg.err{color:#b3261e}#ghOpenDlg small{color:#5b6366;font-size:12px;line-height:1.45}' +
-    '#ghOpenHint{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;z-index:50;background:#000;color:#fff;border:1px solid #29a9b2;border-radius:12px;padding:12px 14px;display:flex;gap:12px;align-items:center;max-width:calc(100% - 32px);box-shadow:0 10px 30px rgba(0,0,0,.35);font:13px Montserrat,system-ui,sans-serif}' +
-    '#ghOpenHint button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:8px 12px;background:#29a9b2;color:#fff;cursor:pointer;white-space:nowrap}#ghOpenHint .x{background:transparent;color:#a3abad;padding:4px 6px}' });
+    'html.gh-locked body>*:not(#ghLogin){display:none!important}' +
+    '#ghLogin{position:fixed;inset:0;z-index:9999;display:grid;grid-template-columns:1.15fr 1fr;background:#0b0d0e;font-family:Montserrat,system-ui,sans-serif;color:#fff}' +
+    '#ghLogin .ph{background:#111 center/cover no-repeat;position:relative}#ghLogin .ph:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.15),rgba(0,0,0,.75))}' +
+    '#ghLogin .ph .cap{position:absolute;left:36px;right:36px;bottom:36px;z-index:1}#ghLogin .ph .cap b{display:block;font-size:30px;letter-spacing:.06em}#ghLogin .ph .cap span{color:#c9d1d3;font-size:14px}' +
+    '#ghLogin .pn{display:flex;align-items:center;justify-content:center;padding:32px 20px;background:#0b0d0e;border-left:4px solid #29a9b2}' +
+    '#ghLogin form{width:100%;max-width:360px;display:grid;gap:14px}' +
+    '#ghLogin .brand{font-weight:800;letter-spacing:.22em;font-size:15px}#ghLogin .brand small{display:block;font-weight:600;letter-spacing:.5em;font-size:9px;color:#a3abad;margin-top:2px}' +
+    '#ghLogin h1{font-size:24px;margin:18px 0 0}#ghLogin p.sub{margin:0;color:#a3abad;font-size:13.5px}' +
+    '#ghLogin label{display:grid;gap:6px;font-size:12.5px;font-weight:600;color:#c9d1d3}' +
+    '#ghLogin input{font:inherit;font-size:16px;padding:12px 13px;border:1px solid #2d3436;border-radius:10px;background:#151a1c;color:#fff;width:100%;box-sizing:border-box}#ghLogin input:focus{outline:2px solid #29a9b2;border-color:#29a9b2}' +
+    '#ghLogin .pw{position:relative}#ghLogin .pw button{position:absolute;right:6px;top:50%;transform:translateY(-50%);background:transparent;border:0;color:#a3abad;font:inherit;font-size:12px;cursor:pointer;padding:6px}' +
+    '#ghLogin .go{font:inherit;font-weight:700;font-size:15px;border:0;border-radius:10px;padding:13px;background:#29a9b2;color:#fff;cursor:pointer}#ghLogin .go[disabled]{opacity:.6;cursor:wait}' +
+    '#ghLogin .msg{font-size:13px;min-height:18px;color:#a3abad}#ghLogin .msg.err{color:#ff8a80}#ghLogin .foot{font-size:11.5px;color:#6f787b;line-height:1.5}' +
+    '@media (max-width:760px){#ghLogin{grid-template-columns:1fr;grid-template-rows:180px 1fr}#ghLogin .pn{border-left:0;border-top:4px solid #29a9b2;align-items:flex-start}#ghLogin .ph .cap{left:16px;bottom:16px}#ghLogin .ph .cap b{font-size:20px}}' +
+    '#ghUserChip{display:inline-flex;align-items:center;gap:8px;margin-left:8px;font:600 12px Montserrat,system-ui,sans-serif;color:#fff}' +
+    '#ghUserChip button{font:inherit;border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;border-radius:999px;padding:5px 12px;cursor:pointer}#ghUserChip button.warn{background:#b3261e;border-color:#b3261e}' });
   document.head.appendChild(css);
-  var dlg = null;
-  function open() {
-    if (!dlg) {
-      var inp = el('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Company password', 'aria-label': 'Company password' });
-      var msg = el('div', { class: 'msg', role: 'status' });
-      var go = function () {
-        if (!inp.value) { msg.className = 'msg err'; msg.textContent = 'Type the company password.'; return; }
-        msg.className = 'msg'; msg.textContent = 'Opening… this takes a few seconds.';
-        unlock(inp.value).then(function (r) { msg.textContent = 'Loaded ' + r.n + ' records. Opening the Tracker…'; setTimeout(function () { location.reload(); }, 700); })
-          .catch(function (e) { msg.className = 'msg err'; msg.textContent = e.message || 'Could not open the data.'; });
-      };
-      inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
-      dlg = el('dialog', { id: 'ghOpenDlg', 'aria-label': 'Open company data' }, [
-        el('div', { class: 'hd' }, [el('b', { text: 'Open company data' }), el('span', { text: 'Load the company figures into this browser.' })]),
-        el('div', { class: 'bd' }, [inp, msg,
-          el('small', { text: 'The data is locked with the company password. Ask your administrator for it. Once opened, the data is kept in this browser so it also works offline.' }),
-          el('div', { class: 'row' }, [el('button', { type: 'button', text: 'Cancel', onclick: function () { dlg.close(); } }), el('button', { type: 'button', class: 'pri', text: 'Open', onclick: go })])])]);
-      document.body.appendChild(dlg);
-    }
-    dlg.showModal(); setTimeout(function () { var i = dlg.querySelector('input'); if (i) i.focus(); }, 30);
+
+  function loginPage() {
+    document.documentElement.classList.add('gh-locked');
+    var img = (window.GHIMG && (window.GHIMG.h_bags || window.GHIMG.h_plant)) || '';
+    var u = el('input', { type: 'text', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: '' });
+    var p = el('input', { type: 'password', autocomplete: 'current-password', required: '' });
+    var eye = el('button', { type: 'button', text: 'Show', 'aria-label': 'Show password', onclick: function () { var s = p.type === 'password'; p.type = s ? 'text' : 'password'; eye.textContent = s ? 'Hide' : 'Show'; } });
+    var msg = el('div', { class: 'msg', role: 'status', 'aria-live': 'polite' });
+    var go = el('button', { type: 'submit', class: 'go', text: 'Sign in' });
+    var f = el('form', { novalidate: '' }, [
+      el('div', { class: 'brand', text: 'GREYHILL MINING' }, [el('small', { text: 'LIMITED' })]),
+      el('h1', { text: 'Sign in to the Tracker' }),
+      el('p', { class: 'sub', text: 'Use the username and password your administrator gave you.' }),
+      el('label', {}, [document.createTextNode('Username'), u]),
+      el('label', {}, [document.createTextNode('Password'), el('div', { class: 'pw' }, [p, eye])]),
+      go, msg,
+      el('div', { class: 'foot', text: 'Company data is locked and opens only with a valid login. Signing out removes it from this browser. On a shared computer, always sign out when you finish.' })]);
+    f.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (!u.value.trim() || !p.value) { msg.className = 'msg err'; msg.textContent = 'Type your username and password.'; return; }
+      go.disabled = true; msg.className = 'msg'; msg.textContent = 'Signing in… this takes a few seconds.';
+      signIn(u.value, p.value).then(function (r) { msg.textContent = 'Welcome, ' + r.name + '. Opening the Tracker…'; setTimeout(function () { location.reload(); }, 500); })
+        .catch(function (err) { go.disabled = false; msg.className = 'msg err'; msg.textContent = (err && err.message) || 'Could not sign in.'; p.select(); });
+    });
+    var ph = el('div', { class: 'ph' }, [el('div', { class: 'cap' }, [el('b', { text: 'GREYHILL TRACKER' }), el('span', { text: 'Plant, stock, sales and operations in one place.' })])]);
+    if (img) ph.style.backgroundImage = 'url("' + img + '")';
+    document.body.appendChild(el('div', { id: 'ghLogin', role: 'main' }, [ph, el('div', { class: 'pn' }, [f])]));
+    setTimeout(function () { u.focus(); }, 30);
   }
-  function mount() {
-    var have = !!ls(FLAG);
-    var btn = el('button', { id: 'ghOpenBtn', type: 'button', class: have ? 'done' : '', title: have ? 'Load the latest company data again' : 'Load the company data with the company password', onclick: open }, [el('span', { text: have ? '↻ Refresh company data' : '🔒 Open company data' })]);
-    (document.querySelector('.bar > .wrap') || document.body).appendChild(btn);
-    if (!have) {
-      var hint = el('div', { id: 'ghOpenHint', role: 'region', 'aria-label': 'Company data' }, [
-        el('span', { text: 'Greyhill staff: open the company data with the company password.' }),
-        el('button', { type: 'button', text: 'Open company data', onclick: open }),
-        el('button', { type: 'button', class: 'x', 'aria-label': 'Hide', text: '✕', onclick: function () { hint.remove(); } })]);
-      document.body.appendChild(hint);
-    }
+  function chip(s) {
+    var out = el('button', { type: 'button', text: 'Sign out', title: 'Sign out and remove the company data from this browser' });
+    var armed = 0;
+    out.addEventListener('click', function () {
+      if (!armed) { armed = 1; out.textContent = 'Click again to sign out'; out.className = 'warn'; setTimeout(function () { armed = 0; out.textContent = 'Sign out'; out.className = ''; }, 4000); return; }
+      out.disabled = true; out.textContent = 'Signing out…'; signOut();
+    });
+    var c = el('span', { id: 'ghUserChip' }, [el('span', { text: '👤 ' + (s.name || s.u) }), out]);
+    (document.querySelector('.bar > .wrap') || document.body).appendChild(c);
   }
-  /* Only offer the button when a locked data file is published. */
-  function start() { fetch('company-data.enc', { method: 'HEAD', cache: 'no-store' }).then(function (r) { if (r.ok) mount(); }).catch(function () {}); }
+  /* Lock the page straight away so nothing shows before the check; then show the login page only when locked data is published. */
+  if (!session()) document.documentElement.classList.add('gh-locked');
+  function start() {
+    var s = session();
+    fetch('company-data.enc', { method: 'HEAD', cache: 'no-store' }).then(function (r) {
+      if (!r.ok) { document.documentElement.classList.remove('gh-locked'); return; }
+      if (s) chip(s); else loginPage();
+    }).catch(function () { if (s) chip(s); else document.documentElement.classList.remove('gh-locked'); });
+  }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
-  window.GHUnlock = { open: open };
+  window.GHUnlock = { signOut: signOut, session: session };
 })();

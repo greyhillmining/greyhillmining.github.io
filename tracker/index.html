@@ -5119,7 +5119,9 @@ document.addEventListener('mousemove', function (e) {
 
 function X() { return G.state(); }
 function today() { return U.nowIso().slice(0, 10); }
-function mo() { return ui.per === 'range' && ui.to ? ui.to.slice(0, 7) : (ui.m || today().slice(0, 7)); }
+/* Default month: this month, or the latest month with plant data when this month has none yet. */
+function defMonth() { var t = today().slice(0, 7), L = window.GHPlant && window.GHPlant.latest ? window.GHPlant.latest() : null; return L && L < t && !(window.GHPlant.balance && (function () { try { var b = window.GHPlant.balance(t); return b && b.month; } catch (e) { return null; } })()) ? L : t; }
+function mo() { return ui.per === 'range' && ui.to ? ui.to.slice(0, 7) : (ui.m || defMonth()); }
 function rng() { var f = ui.from || (today().slice(0, 8) + '01'), t = ui.to || today(); return f <= t ? [f, t] : [t, f]; }
 function fyStart(m) { var y = +m.slice(0, 4), mm = +m.slice(5, 7); return (mm >= 7 ? y : y - 1) + '-07'; }
 function fyLabel(m) { var s = +fyStart(m).slice(0, 4); return 'FY ' + s + '/' + String(s + 1).slice(2); }
@@ -6672,7 +6674,8 @@ try { var lt = localStorage.getItem('gh-plant-tab2'); if (lt) ui.tab = lt; } cat
 try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { renderAll(); }); new MutationObserver(function () { renderAll(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); } catch (e) {}
 var rz = null; window.addEventListener('resize', function () { clearTimeout(rz); rz = setTimeout(function () { Object.keys(charts).forEach(function (k) { charts[k].resize(); }); }, 150); });
 
-window.GHPlant = { balance: function (m) {
+function plantLatest() { var ms = monthsAvailable().filter(function (x) { return S.months[x] || S.history[x]; }).sort(); return ms.length ? ms[ms.length - 1] : null; }
+window.GHPlant = { latest: plantLatest, balance: function (m) {
   function one(mm) { try { if (!S.months[mm] && !S.history[mm]) return null; var r = calc(mm); if (!r || !r.milled) return null; return { feed: r.milled, prod: r.dryT || 0, dump: r.milled - (r.dryT || 0), wet: r.wetT || 0, runHrs: r.runHrs || 0 }; } catch (e) { return null; } }
   var fy = fyOf(m), acc = null;
   monthsAvailable().filter(function (x) { return fyOf(x) === fy && x <= m; }).forEach(function (x) { var o = one(x); if (o) { acc = acc || { feed: 0, prod: 0, dump: 0, wet: 0, runHrs: 0 }; acc.feed += o.feed; acc.prod += o.prod; acc.dump += o.dump; acc.wet += o.wet; acc.runHrs += o.runHrs; } });
