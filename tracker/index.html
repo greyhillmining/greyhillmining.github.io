@@ -2557,6 +2557,22 @@ function save(coll, rec, id) { var X = G.state(); var body = Object.assign({}, r
 G.kit = { r2: r2, today: today, month: month, select: select, form: form, table: table, monthSel: monthSel, xlsx: xlsx, fail: fail, card: card, btn: btn, nextNo: nextNo, save: save };
 })();
 
+/* Shared live data: before giving a document its number, fetch what other devices saved, so two devices
+   never hand out the same invoice / receipt / bill number. Also ignores a second click while it checks. */
+(function () {
+  var PEND = new WeakSet(), DONE = new WeakSet();
+  window.GHFresh = function (o, fn) {
+    if (PEND.has(o)) return true;
+    if (DONE.has(o)) { DONE.delete(o); return false; }
+    var S = window.GHSync; if (!S || !S.live || !S.live() || !navigator.onLine) return false;
+    PEND.add(o);
+    var go = function () { PEND.delete(o); DONE.add(o); fn(); };
+    var t = setTimeout(go, 8000);   // never wait longer than 8 s
+    S.syncNow(false).then(function () { clearTimeout(t); if (PEND.has(o)) go(); }, function () { clearTimeout(t); if (PEND.has(o)) go(); });
+    return true;
+  };
+})();
+
 </script>
 <script>
 /* Greyhill Tracker · Sales & receivables: customers, sales orders, invoices, credit notes (sales returns), receipts, ageing, statements.
@@ -3048,6 +3064,7 @@ function returnCard(d) {
 function trow(k, val, strong) { return h('div', { class: 'trow' + (strong ? ' strong' : '') }, h('span', { text: k }), h('span', { class: 'n', text: val })); }
 function saveDoc(d, mode) {
   if (!db()) { U.toast('Saved data is not reachable.'); return; }
+  if (mode !== 'draft' && !d.no && window.GHFresh && window.GHFresh(d, function () { saveDoc(d, mode); })) return;
   if (!d.customer) { U.toast('Choose the customer.'); return; }
   if (d.kind === 'credit' && !d.against) { U.toast('Choose the invoice to credit.'); return; }
   d.lines = (d.lines || []).filter(function (l) { return +l.mt || +l.price; });
@@ -3191,6 +3208,7 @@ function renderRcEditor(v) {
 function saveRc() {
   var r = ui.editRc;
   if (!db()) { U.toast('Saved data is not reachable.'); return; }
+  if (r && !r.no && window.GHFresh && window.GHFresh(r, saveRc)) return;
   if (!r.customer || !(+r.amount > 0)) { U.toast('Choose the customer and enter the amount.'); return; }
   var applied = (r.alloc || []).reduce(function (s, x) { return s + (+x.amount || 0); }, 0);
   if (applied > +r.amount + 0.005) { U.toast('You applied more than the amount received.'); return; }
@@ -3482,6 +3500,7 @@ function renderEditor(v) {
 }
 function save(d, mode) {
   if (!db()) { U.toast('Saved data is not reachable.'); return; }
+  if (mode !== 'draft' && !d.no && window.GHFresh && window.GHFresh(d, function () { save(d, mode); })) return;
   if (!d.supplier) { U.toast('Choose the supplier.'); return; }
   if (d.kind === 'debit' && !d.against) { U.toast('Choose the bill.'); return; }
   d.lines = (d.lines || []).filter(function (l) { return l.item || +l.qty || +l.price; });
@@ -3583,6 +3602,7 @@ function renderPayEditor(v) {
 function savePay() {
   var p = ui.editPay;
   if (!db()) { U.toast('Saved data is not reachable.'); return; }
+  if (p && window.GHFresh && window.GHFresh(p, savePay)) return;
   if (!p.supplier || !(+p.amount > 0)) { U.toast('Choose the supplier and enter the amount.'); return; }
   var applied = (p.alloc || []).reduce(function (s, x) { return s + (+x.amount || 0); }, 0);
   if (applied > +p.amount + 0.005) { U.toast('You applied more than the amount paid.'); return; }
