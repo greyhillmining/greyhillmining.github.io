@@ -807,7 +807,7 @@ function latestSnap(){ return Object.keys(S.snaps).sort().pop(); }
 function effective(){
   const raw=baseLots(); if(!raw) return null;
   const cnt={}; raw.forEach(r=>cnt[r.ref]=(cnt[r.ref]||0)+1);
-  const mv={}; const live=S.snapDate===latestSnap(); allMoves().filter(m=>live||m.date<=S.snapDate).sort((a,b)=>(a.date+(a.at||'')).localeCompare(b.date+(b.at||''))).forEach(m=>(m.refs||[]).forEach(r=>{mv[r]=m}));
+  const mv={}; const live=S.snapDate===latestSnap()&&(S.today!==false||S._sum); /* Today = latest count + every movement since; a past date = stock as counted then */ allMoves().filter(m=>live||m.date<=S.snapDate).sort((a,b)=>(a.date+(a.at||'')).localeCompare(b.date+(b.at||''))).forEach(m=>(m.refs||[]).forEach(r=>{mv[r]=m}));
   return raw.map(r=>{
     const lab=S.lab[key(r.ref)]; const o={...r,dup:cnt[r.ref]>1,est:!r.kg,q:r.kg?r.kg/1000:1,manual:false,status:'In stock',origLoc:r.l,prodLoi:r.loi??null};
     if(lab&&lab.loi!=null){o.loi=lab.loi;o.manual=true;if(lab.ash!=null)o.ash=lab.ash;if(lab.fc!=null)o.fc=lab.fc;if(lab.m!=null)o.m=lab.m;}
@@ -876,8 +876,11 @@ async function loadSnap(d){
 const pack=l=>[l.s,l.p,l.c,l.l,l.d,l.ref,l.kg,l.loi,l.ash,l.fc,l.m];
 const unpack=a=>({s:a[0],p:a[1],c:a[2],l:a[3],d:a[4],ref:a[5],kg:a[6],loi:a[7],ash:a[8],fc:a[9],m:a[10]});
 function pickSnap(){ const dates=Object.keys(S.snaps).sort(); if(!S.snapDate||!S.snaps[S.snapDate]) S.snapDate=dates[dates.length-1]; snapSelect(); loadSnap(S.snapDate); }
-function snapSelect(){ const dates=Object.keys(S.snaps).sort().reverse(); $('#snapSel').innerHTML=dates.map(d=>`<option value="${d}" ${d===S.snapDate?'selected':''}>${fmtDate(d)}</option>`).join(''); }
-$('#snapSel').onchange=e=>{ S.snapDate=e.target.value; sel.clear(); loadSnap(S.snapDate); render(); };
+function todayISO(){ const t=new Date(); return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0'); }
+function isToday(){ return S.today!==false&&S.snapDate===latestSnap(); }
+function snapSelect(){ const dates=Object.keys(S.snaps).sort().reverse(); const tdy=isToday();
+  $('#snapSel').innerHTML=(dates.length?`<option value="__today" ${tdy?'selected':''}>Today · ${fmtDate(todayISO())} (live)</option>`:'')+dates.map(d=>`<option value="${d}" ${!tdy&&d===S.snapDate?'selected':''}>${fmtDate(d)} · as counted</option>`).join(''); }
+$('#snapSel').onchange=e=>{ const v=e.target.value; if(v==='__today'){ S.today=true; S.snapDate=latestSnap(); } else { S.today=false; S.snapDate=v; } sel.clear(); loadSnap(S.snapDate); render(); };
 
 /* ============ tabs ============ */
 const TABS=[['dash','Dashboard'],['stock','Stock & quality'],['moves','Movements & dispatch'],['plant','Plant feed & dump'],['locs','Locations'],['setup','Upload & settings']];
@@ -889,7 +892,7 @@ function render(){
   if(S.tab==='lab') S.tab='stock';
   tabs(); snapSelect();
   const src=S.snaps[S.snapDate];
-  $('#srcline').textContent=src?`Showing stock for ${fmtDate(S.snapDate)} · ${src.source||''} · quality = lab LOI% where tested, otherwise the production estimate · financial year ${MONTHS[S.settings.fyStart-1]}–${MONTHS[(S.settings.fyStart+10)%12]} (Tanzania)`:'Loading stock data…';
+  $('#srcline').textContent=src?(isToday()?`Showing stock today (${fmtDate(todayISO())}): the ${fmtDate(S.snapDate)} count plus all dispatches, returns and movements since · `:`Showing stock as counted on ${fmtDate(S.snapDate)} (movements up to that date only) · `)+`${src.source||''} · quality = lab LOI% where tested, otherwise the production estimate · financial year ${MONTHS[S.settings.fyStart-1]}–${MONTHS[(S.settings.fyStart+10)%12]} (Tanzania)`:'Loading stock data…';
   const L=effective();
   const m=$('#main');
   if(!L){ m.innerHTML='<div class="panel muted">Loading this stock date…</div>'; return; }
@@ -1562,7 +1565,7 @@ async function saveUpload(btn){
     await S.db.doc('snapshots/'+u.date).set({date:u.date,source:u.name,count:u.rows.length,chunks,totals:totalsOf(u.rows),at:new Date().toISOString(),by:S.uid||''});
   },null,'#upMsg');
   btn.disabled=false;
-  if(ok){ delete S.chunkCache[u.date]; S.snapDate=u.date; upload=null; render(); say('#upMsg',`Saved stock for ${fmtDate(S.snapDate)}. It is now the selected stock date.`); loadSnap(S.snapDate); }
+  if(ok){ delete S.chunkCache[u.date]; S.snapDate=u.date; S.today=u.date===latestSnap(); upload=null; render(); say('#upMsg',`Saved stock for ${fmtDate(S.snapDate)}. It is now the selected stock date.`); loadSnap(S.snapDate); }
 }
 
 /* ============ export ============ */
@@ -1581,7 +1584,7 @@ function summaryAt(dateMax){
   const before=!!d; if(!d) d=dates[dates.length-1]; if(!d) return null;
   if(S.snaps[d].builtin&&!S.builtinLots) return {date:d,loading:true};
   if(!S.snaps[d].builtin&&!S.chunkCache[d]){ loadSnap(d); return {date:d,loading:true}; }
-  const keep=S.snapDate; S.snapDate=d; let L; try{ L=effective(); } finally{ S.snapDate=keep; }
+  const keep=S.snapDate; S.snapDate=d; S._sum=true; let L; try{ L=effective(); } finally{ S.snapDate=keep; S._sum=false; }
   if(!L) return {date:d,loading:true};
   const inS=L.filter(l=>l.status==='In stock');
   const cols=bandsLabels().map((n,i)=>({i,name:n,color:col(i)})); cols.push({i:-1,name:'Awaiting result',color:col(-1)});
