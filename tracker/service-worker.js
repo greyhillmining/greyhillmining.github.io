@@ -3,7 +3,7 @@
  * so the app opens with no internet. Your data is not here: it lives in IndexedDB (local-db.js).
  * Change VERSION on every release so computers pick up the new version.
  */
-const VERSION = 'greyhill-tracker-c4a4fade98';
+const VERSION = 'greyhill-tracker-5fc304282c';
 const SHELL = [
   './', './index.html', './manifest.json', './local-db.js', './sync.js',
   './stock.json', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',
