@@ -130,6 +130,8 @@
       if (s) chip(s); else loginPage();
     }).catch(function () { if (s) chip(s); else document.documentElement.classList.remove('gh-locked'); });
   }
+  /* When a new version of the Tracker has just been installed, reload once so it is used straight away. */
+  try { if (navigator.serviceWorker && navigator.serviceWorker.controller) { var rl = false; navigator.serviceWorker.addEventListener('controllerchange', function () { if (rl) return; rl = true; location.reload(); }); } } catch (e) {}
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
   window.GHUnlock = { signOut: signOut, session: session };
 })();
