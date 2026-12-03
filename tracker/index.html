@@ -1606,7 +1606,9 @@ window.GHGrader={
 };
 /* ============ boot ============ */
 S.snaps={[BUILTIN.date]:BUILTIN}; S.snapDate=BUILTIN.date;
-fetch('stock.json').then(r=>r.json()).then(raw=>{ S.builtinLots=raw; _bt=null; render(); notify(); }).catch(()=>{ S.builtinLots=[]; banner('The 25 Nov 2026 stock file could not be loaded. Upload a stock Excel on Upload & settings.'); render(); });
+/* Installed/public copy has no stock.json: fall back to the stock file restored from a backup (db doc builtin/stock). */
+async function builtinFromDb(){ for(let i=0;i<40 && !S.db;i++) await new Promise(r=>setTimeout(r,250)); if(!S.db) return null; try{ const s=await S.db.doc('builtin/stock').get(); return s.exists && Array.isArray(s.data().rows) ? s.data().rows : null; }catch(e){ return null; } }
+fetch('stock.json').then(r=>{ if(!r.ok) throw new Error('no stock.json'); return r.json(); }).then(raw=>{ S.builtinLots=raw; _bt=null; render(); notify(); }).catch(async()=>{ const rows=await builtinFromDb(); if(rows){ S.builtinLots=rows; _bt=null; render(); notify(); return; } S.builtinLots=[]; banner('The 25 Nov 2026 stock file could not be loaded. Upload a stock Excel on Upload & settings.'); render(); });
 render(); initDb();
 };
 
@@ -6681,7 +6683,7 @@ window.GHPlant = { balance: function (m) {
   var v = $('v-grader'), tpl = $('graderTpl'); if (!v || !tpl || !window.startGrader) return;
   var host = h('div', { id: 'graderHost' }); v.appendChild(host);
   var root = host.attachShadow({ mode: 'open' }); root.appendChild(tpl.content.cloneNode(true));
-  try { window.startGrader(root, host); window.GHGrader.onChange(function () { if (ui.tab === 'report' || ui.tab === 'stock' || ui.tab === 'labres' || ui.tab === 'qchange') { if (window.GHX && GHX.bgRerender) GHX.bgRerender(); else scheduleRender(); } }); }
+  try { window.startGrader(root, host); window.GHGrader.onChange(function () { if (ui.tab === 'report' || ui.tab === 'stock' || ui.tab === 'labres' || ui.tab === 'qchange' || ui.tab === 'home') { if (window.GHX && GHX.bgRerender) GHX.bgRerender(); else scheduleRender(); } }); }
   catch (e) { console.error(e); v.appendChild(h('div', { class: 'banner', text: 'Stock by quality could not start: ' + e.message })); }
 })();
 window.GHApp = { renderAll: function () { scheduleRender(); }, goTab: function (t) { goTab(t); window.scrollTo(0, 0); }, toast: toast, saveFile: function (name, blob) { if (!downloads) { toast('Downloads are not available here.'); return; } downloads.save({ filename: name, data: blob }).then(function () { toast('Saved ' + name); }).catch(function (e) { if (!e || e.code !== 'declined') toast('Could not save: ' + ((e && e.message) || e)); }); } };
