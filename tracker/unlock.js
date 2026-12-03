@@ -25,7 +25,7 @@
     pre.catch(function () { pre = null; });
     return pre;
   }
-  function signIn(name, pass, step) {
+  function signIn(name, pass, step, connectOnly) {
     var uname = name.trim().toLowerCase(), box, acct; step = step || function () {};
     step('Checking your login…');
     return getBox().then(function (b) {
@@ -47,6 +47,8 @@
       /* Live shared data: the sync key travels inside the locked file, so only signed-in people get it. */
       var sy = data.sync; if (sy && sy.url && sy.key && sy.token) { ls('gh.sbUrl', sy.url); ls('gh.sbKey', sy.key); ls('gh.org', sy.org || 'greyhill'); ls('gh.sbToken', sy.token); }
       delete data.sync;
+      /* Already signed in from before live sharing: only switch sharing on, keep everything on this device (it uploads next). */
+      if (connectOnly) { if (!sy || !sy.token) throw new Error('Shared data is not switched on for this company yet.'); return { n: 0, name: acct.name || name.trim() }; }
       /* Stamp the file's own date, so any newer change already shared by other devices wins over it. */
       return L.importJson(data, sy ? { updatedAt: box.at || '2000-01-01T00:00:00Z' } : undefined).then(function (n) {
         return window.claude.use('user').then(function (u) { return u.id(); }).then(function (id) {
@@ -127,11 +129,26 @@
   }
   /* Lock the page straight away so nothing shows before the check; then show the login page only when locked data is published. */
   if (!session()) document.documentElement.classList.add('gh-locked');
+  /* Devices signed in before live sharing: ask for the password once to connect, without wiping this device's entries. */
+  function connectBar(s) {
+    var p = el('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Your password', 'aria-label': 'Password', style: 'font:inherit;font-size:15px;padding:8px 10px;border-radius:8px;border:1px solid #2d3436;background:#151a1c;color:#fff;min-width:0;flex:1' });
+    var msg = el('span', { style: 'font-size:12.5px;color:#a3abad;flex-basis:100%' , text: 'Your entries on this device stay and are uploaded for everyone.' });
+    var go = el('button', { type: 'button', text: 'Turn on shared data', style: 'font:inherit;font-weight:700;border:0;border-radius:8px;padding:9px 14px;background:#29a9b2;color:#fff;cursor:pointer' });
+    var run = function () {
+      if (!p.value) { msg.textContent = 'Type your password.'; msg.style.color = '#ff8a80'; return; }
+      go.disabled = true; go.textContent = 'Connecting…';
+      signIn(s.u || 'admin', p.value, function () {}, true).then(function () { msg.style.color = '#a3abad'; msg.textContent = 'Connected. Uploading your entries…'; location.reload(); })
+        .catch(function (e) { go.disabled = false; go.textContent = 'Turn on shared data'; msg.style.color = '#ff8a80'; msg.textContent = (e && e.message) || 'Could not connect.'; });
+    };
+    p.addEventListener('keydown', function (e) { if (e.key === 'Enter') run(); }); go.addEventListener('click', run);
+    document.body.appendChild(el('div', { id: 'ghConnect', role: 'region', 'aria-label': 'Turn on shared data', style: 'position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:60;width:min(560px,calc(100% - 32px));background:#0b0d0e;color:#fff;border:1px solid #29a9b2;border-radius:14px;padding:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;box-shadow:0 10px 30px rgba(0,0,0,.4);font-family:Montserrat,system-ui,sans-serif' }, [
+      el('b', { text: 'Share this device\'s data with all devices', style: 'flex-basis:100%;font-size:14px' }), p, go, msg]));
+  }
   function start() {
     var s = session();
     fetch('company-data.enc', { method: 'HEAD', cache: 'no-store' }).then(function (r) {
       if (!r.ok) { document.documentElement.classList.remove('gh-locked'); return; }
-      if (s) chip(s); else loginPage();
+      if (s) { chip(s); if (!ls('gh.sbToken')) connectBar(s); } else loginPage();
     }).catch(function () { if (s) chip(s); else document.documentElement.classList.remove('gh-locked'); });
   }
   /* When a new version of the Tracker has just been installed, reload once so it is used straight away. */
