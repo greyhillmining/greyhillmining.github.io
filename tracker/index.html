@@ -2644,6 +2644,11 @@ function exportXlsx(name, sheets) {
   var wb = XLSX.utils.book_new(); Object.keys(sheets).forEach(function (k) { XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheets[k]), k.slice(0, 31)); });
   U.saveFile(name, new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
 }
+/* No customers yet: open the new-customer form first instead of a greyed-out button. */
+function newDoc(kind) {
+  if (!S.customers.length) { U.toast('Add your first customer, then create the ' + (kind === 'order' ? 'sales order' : 'invoice') + '.'); ui.editCu = {}; goto('customers'); window.scrollTo(0, 0); return; }
+  ui.edit = blankDoc(kind); U.rerender();
+}
 function goto(tab) { if (window.GHApp && window.GHApp.goTab) window.GHApp.goTab(tab); }
 
 // ---------- overview ----------
@@ -2754,8 +2759,8 @@ function renderDocs(v) {
   var bal = balances();
   add(v, h('div', { class: 'sec' }, U.secHead('Orders & invoices', 'Sales orders become invoices. Credit notes record returns, price claims and discounts after invoicing. Totals in ' + G.ccy() + '.'),
     h('div', { class: 'row' },
-      can ? h('button', { class: 'primary', disabled: !S.customers.length, title: S.customers.length ? null : 'Add a customer first', onclick: function () { ui.edit = blankDoc('order'); U.rerender(); } }, '+ Sales order') : null,
-      can ? h('button', { class: 'primary', disabled: !S.customers.length, onclick: function () { ui.edit = blankDoc('invoice'); U.rerender(); } }, '+ Invoice') : null,
+      can ? h('button', { class: 'primary', onclick: function () { newDoc('order'); } }, '+ Sales order') : null,
+      can ? h('button', { class: 'primary', onclick: function () { newDoc('invoice'); } }, '+ Invoice') : null,
       can ? h('button', { disabled: !Object.keys(bal).length, title: 'Choose the invoice to credit', onclick: function () { ui.edit = Object.assign(blankDoc('credit'), { lines: [{ product: PRODUCTS[0], grade: GRADES[7], mt: '', price: '' }], reason: 'Returned goods' }); U.rerender(); } }, '+ Credit note / return') : null,
       h('button', { onclick: function () { exportDocs(list); } }, 'Export to Excel')),
     h('div', { class: 'row' }, search, kindSel, stSel, cuSel),
@@ -3145,7 +3150,7 @@ function renderReceipts(v) {
     h('div', { class: 'tiles' },
       U.tile('Received this month', money(list.filter(function (r) { return (r.date || '').slice(0, 7) === m; }).reduce(function (s, r) { return s + (G.convert(r.amount, r.ccy, 'USD', r.date) || 0); }, 0), 'USD'), ''),
       U.tile('Advances not applied', money(list.reduce(function (s, r) { return s + (G.convert(unallocated(r), r.ccy, 'USD', r.date) || 0); }, 0), 'USD'), list.filter(function (r) { return unallocated(r) > 0.005; }).length + ' receipts')),
-    h('div', { class: 'row' }, can && !ui.editRc ? h('button', { class: 'primary', disabled: !S.customers.length, onclick: function () { ui.editRc = { date: today(), ccy: 'USD', method: METHODS[0], alloc: [] }; U.rerender(); } }, '+ Record receipt') : null,
+    h('div', { class: 'row' }, can && !ui.editRc ? h('button', { class: 'primary', onclick: function () { if (!S.customers.length) { U.toast('Add your first customer, then record the receipt.'); ui.editCu = {}; goto('customers'); return; } ui.editRc = { date: today(), ccy: 'USD', method: METHODS[0], alloc: [] }; U.rerender(); } }, '+ Record receipt') : null,
       h('button', { onclick: function () { exportXlsx('Greyhill-receipts.xlsx', { Receipts: list.map(function (r) { return { Date: r.date, Number: r.no, Customer: cust(r.customer).name, Method: r.method, Bank: r.bank || '', Reference: r.ref || '', Currency: r.ccy, Amount: +r.amount, 'Bank charges': +r.charges || 0, Applied: r2(+r.amount - unallocated(r)), Advance: unallocated(r) }; }) }); } }, 'Export to Excel')),
     list.length ? tbl(['Date', 'Receipt', 'Customer', 'Method', 'Reference', 'Amount', 'Applied to', 'Advance left'], list.map(function (r) {
       return [r.date, r.no, cust(r.customer).name, r.method, r.ref || '', money(+r.amount, r.ccy, r.date), (r.alloc || []).map(function (a) { return ((S.sales.filter(function (x) { return x.id === a.inv; })[0] || {}).no || '?') + ' ' + own(+a.amount, r.ccy); }).join(', '),
@@ -3269,6 +3274,11 @@ function own(a, c) { return money(a, c, null, { to: c }); }
 function fail(e) { U.toast('Not saved: ' + ((e && (e.message || e.code)) || e)); }
 function sel(opts, val, attrs) { var s = h('select', attrs || null); var plain = opts.length && !Array.isArray(opts[0]), found = false; opts.forEach(function (o) { var v = Array.isArray(o) ? o[0] : o, t = Array.isArray(o) ? o[1] : o; if (String(v) === String(val)) found = true; s.appendChild(h('option', { value: v, selected: String(v) === String(val) ? true : null, text: t })); }); if (plain && !found && val) s.appendChild(h('option', { value: val, selected: true, text: val })); return s; }
 function inp(type, val, attrs) { return h('input', Object.assign({ type: type, value: val === undefined || val === null ? '' : val }, attrs || {})); }
+/* No suppliers yet: open the new-supplier form first instead of a greyed-out button. */
+function newDoc(kind) {
+  if (!S.suppliers.length) { U.toast('Add your first supplier, then create the ' + (kind === 'po' ? 'purchase order' : 'bill') + '.'); ui.editSu = {}; goto('suppliers'); window.scrollTo(0, 0); return; }
+  ui.edit = blank(kind); U.rerender();
+}
 function goto(t) { if (window.GHApp && window.GHApp.goTab) window.GHApp.goTab(t); }
 function tbl(cols, rows, numCols) {
   numCols = numCols || [];
@@ -3398,8 +3408,8 @@ function renderDocs(v) {
   var search = h('input', { type: 'search', placeholder: 'Number, supplier or item', value: ui.q, 'aria-label': 'Search' }); search.addEventListener('change', function () { ui.q = search.value; U.rerender(); });
   add(v, h('div', { class: 'sec' }, U.secHead('Orders, receiving & bills', 'Raise a purchase order, record goods received against it, then post the supplier\'s bill. Debit notes record returns to suppliers and price claims.'),
     h('div', { class: 'row' },
-      can ? h('button', { class: 'primary', disabled: !S.suppliers.length, title: S.suppliers.length ? null : 'Add a supplier first', onclick: function () { ui.edit = blank('po'); U.rerender(); } }, '+ Purchase order') : null,
-      can && lvl('pdocs') >= 2 ? h('button', { disabled: !S.suppliers.length, onclick: function () { ui.edit = blank('bill'); U.rerender(); } }, '+ Supplier bill') : null,
+      can ? h('button', { class: 'primary', onclick: function () { newDoc('po'); } }, '+ Purchase order') : null,
+      can && lvl('pdocs') >= 2 ? h('button', { onclick: function () { newDoc('bill'); } }, '+ Supplier bill') : null,
       can ? h('button', { disabled: !Object.keys(bal).length, onclick: function () { ui.edit = Object.assign(blank('debit'), { reason: 'Returned to supplier' }); U.rerender(); } }, '+ Debit note / return') : null,
       h('button', { onclick: function () { exportDocs(list); } }, 'Export to Excel')),
     h('div', { class: 'row' }, search, sel([['all', 'All types'], ['po', 'Purchase orders'], ['bill', 'Supplier bills'], ['debit', 'Debit notes']], ui.kind, { 'aria-label': 'Type', onchange: function (e) { ui.kind = e.target.value; U.rerender(); } }),
@@ -3545,7 +3555,7 @@ function renderPayments(v) {
   if (ui.editPay) renderPayEditor(v);
   var list = S.payments.slice().sort(function (a, b) { return (b.date || '') < (a.date || '') ? -1 : 1; });
   add(v, h('div', { class: 'sec' }, U.secHead('Payments', 'Money paid to suppliers, applied to their bills. Unapplied amounts stay as supplier advances.'),
-    h('div', { class: 'row' }, can && !ui.editPay ? h('button', { class: 'primary', disabled: !S.suppliers.length, onclick: function () { ui.editPay = { date: today(), ccy: 'TZS', method: METHODS[0], alloc: [] }; U.rerender(); } }, '+ Record payment') : null,
+    h('div', { class: 'row' }, can && !ui.editPay ? h('button', { class: 'primary', onclick: function () { if (!S.suppliers.length) { U.toast('Add your first supplier, then record the payment.'); ui.editSu = {}; goto('suppliers'); return; } ui.editPay = { date: today(), ccy: 'TZS', method: METHODS[0], alloc: [] }; U.rerender(); } }, '+ Record payment') : null,
       h('button', { onclick: function () { exportXlsx('Greyhill-supplier-payments.xlsx', { Payments: list.map(function (p) { return { Date: p.date, Number: p.no, Supplier: sup(p.supplier).name, Method: p.method, Reference: p.ref || '', Currency: p.ccy, Amount: +p.amount, Applied: r2(+p.amount - unallocated(p)), Advance: unallocated(p) }; }) }); } }, 'Export to Excel')),
     list.length ? tbl(['Date', 'Payment', 'Supplier', 'Method', 'Reference', 'Amount', 'Applied to', 'Advance'], list.map(function (p) { return [p.date, p.no, sup(p.supplier).name, p.method, p.ref || '', money(+p.amount, p.ccy, p.date), (p.alloc || []).map(function (a) { return ((docById(a.bill) || {}).no || '?') + ' ' + own(+a.amount, p.ccy); }).join(', '), unallocated(p) > 0.005 ? h('span', { class: 'chip warn', text: own(unallocated(p), p.ccy) }) : '']; }), [5, 7])
       : h('div', { class: 'empty' }, h('p', { text: 'No supplier payments recorded yet.' }))));
