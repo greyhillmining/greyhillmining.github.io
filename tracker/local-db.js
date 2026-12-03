@@ -239,10 +239,10 @@
       return out;
     },
     /* Restore a backup file. Accepts this app's export, or { collection: { id: data } } from the online Tracker. */
-    importJson: function (obj) {
+    importJson: function (obj, opt) {
       var docs = obj && obj.docs ? obj.docs : null, n = 0, jobs = [];
       if (!docs) { docs = {}; Object.keys(obj || {}).forEach(function (c) { var v = obj[c]; if (v && typeof v === 'object') Object.keys(v).forEach(function (id) { docs[c + '/' + id] = v[id]; }); }); }
-      Object.keys(docs).forEach(function (p) { if (p.split('/').length % 2 === 0) { jobs.push(put(p, docs[p])); n++; } });
+      Object.keys(docs).forEach(function (p) { if (p.split('/').length % 2 === 0) { jobs.push(put(p, docs[p], opt)); n++; } });
       return Promise.all(jobs).then(function () { return n; });
     }
   };

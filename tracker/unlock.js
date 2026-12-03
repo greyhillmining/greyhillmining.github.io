@@ -44,7 +44,11 @@
       var data = JSON.parse(new TextDecoder().decode(buf));
       var role = acct.role || 'staff', who = acct.name || name.trim();
       ls(K.role, role); ls(K.user, who); step('Loading into this browser…');
-      return L.importJson(data).then(function (n) {
+      /* Live shared data: the sync key travels inside the locked file, so only signed-in people get it. */
+      var sy = data.sync; if (sy && sy.url && sy.key && sy.token) { ls('gh.sbUrl', sy.url); ls('gh.sbKey', sy.key); ls('gh.org', sy.org || 'greyhill'); ls('gh.sbToken', sy.token); }
+      delete data.sync;
+      /* Stamp the file's own date, so any newer change already shared by other devices wins over it. */
+      return L.importJson(data, sy ? { updatedAt: box.at || '2000-01-01T00:00:00Z' } : undefined).then(function (n) {
         return window.claude.use('user').then(function (u) { return u.id(); }).then(function (id) {
           var docs = {}; docs['erp_roles/' + id] = { role: role, name: who, by: 'login' };
           return L.importJson({ docs: docs });
@@ -57,7 +61,7 @@
     });
   }
   function signOut() {
-    [K.user, K.role, K.login, K.at].forEach(function (k) { ls(k, null); });
+    [K.user, K.role, K.login, K.at, 'gh.sbUrl', 'gh.sbKey', 'gh.sbToken', 'gh.org', 'gh.sbAuth', 'gh.lastSync'].forEach(function (k) { ls(k, null); });
     var done = function () { location.reload(); };
     try { var rq = indexedDB.deleteDatabase('greyhill-tracker'); rq.onsuccess = rq.onerror = rq.onblocked = done; setTimeout(done, 1500); } catch (e) { done(); }
   }

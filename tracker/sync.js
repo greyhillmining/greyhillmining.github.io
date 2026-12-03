@@ -18,7 +18,19 @@
   var sb = null, busy = false, state = { text: 'Not backed up yet', kind: 'idle' };
 
   function ls(k, v) { try { if (arguments.length > 1) { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } return localStorage.getItem(k); } catch (e) { return null; } }
-  function cfg() { return { url: ls('gh.sbUrl') || '', key: ls('gh.sbKey') || '', org: ls('gh.org') || 'greyhill' }; }
+  function cfg() { return { url: ls('gh.sbUrl') || '', key: ls('gh.sbKey') || '', org: ls('gh.org') || 'greyhill', token: ls('gh.sbToken') || '' }; }
+  /* Live mode (website login): the company sync key comes from the locked data file; no Supabase sign-in needed.
+     Only two database functions are open, and they refuse anyone without that key. */
+  function live() { var c = cfg(); return !!(c.url && c.key && c.token); }
+  function rpc(fn, args) {
+    var c = cfg();
+    return fetch(c.url + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: c.key, 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ p_org: c.org, p_key: c.token }, args)) })
+      .then(function (r) { return r.text().then(function (t) { var j = null; try { j = t ? JSON.parse(t) : null; } catch (e) {} if (!r.ok) throw new Error((j && j.message) || ('Server error ' + r.status)); return j; }); });
+  }
+  var liveApi = {
+    pull: function (after) { return rpc('gh_pull', { p_after: after, p_limit: PAGE }).then(function (rows) { return { data: rows || [] }; }); },
+    push: function (rows) { return rpc('gh_push', { p_rows: rows }).then(function () { return {}; }); }
+  };
   function loadScript(src) {
     return new Promise(function (res, rej) { if (window.supabase) return res(); var s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = function () { rej(new Error('Could not load Supabase. Are you online?')); }; document.head.appendChild(s); });
   }
@@ -39,17 +51,17 @@
     if (!navigator.onLine) { setState('Offline. ' + L.dirty().length + ' changes saved on this computer', 'warn'); return Promise.resolve(); }
     busy = true; setState('Syncing…', 'busy');
     var c = cfg(), pulled = 0, pushed = 0;
-    return L.ready.then(client).then(function (s) {
+    return L.ready.then(function () { return live() ? liveApi : client(); }).then(function (s) {
       if (!s) throw Object.assign(new Error('Backup is not set up'), { quiet: !manual });
-      return s.auth.getSession().then(function (r) {
+      return (s === liveApi ? Promise.resolve({ data: { session: true } }) : s.auth.getSession()).then(function (r) {
         if (!r.data.session) throw Object.assign(new Error('Sign in to back up'), { quiet: !manual });
         return L.meta('lastPull');
       }).then(function (since) {
         /* 1) pull, page by page, ordered by the server's own clock (synced_at) */
         var maxSeen = since || '1970-01-01T00:00:00Z';
         function page(after) {
-          return s.from(TABLE).select('path,data,deleted,updated_at,synced_at').eq('org', c.org)
-            .gt('synced_at', after).order('synced_at', { ascending: true }).limit(PAGE)
+          return (s === liveApi ? s.pull(after) : s.from(TABLE).select('path,data,deleted,updated_at,synced_at').eq('org', c.org)
+            .gt('synced_at', after).order('synced_at', { ascending: true }).limit(PAGE))
             .then(function (r) {
               if (r.error) throw r.error;
               var rows = r.data || [];
@@ -72,7 +84,7 @@
         return batches.reduce(function (p, b) {
           return p.then(function () {
             var rows = b.map(function (r) { return { org: c.org, path: r.path, coll: r.coll, data: r.data, deleted: !!r.deleted, updated_at: r.updatedAt }; });
-            return s.from(TABLE).upsert(rows, { onConflict: 'org,path' }).then(function (res) {
+            return (s === liveApi ? s.push(rows) : s.from(TABLE).upsert(rows, { onConflict: 'org,path' })).then(function (res) {
               if (res.error) throw res.error;
               pushed += rows.length;
               return L.markClean(b.map(function (r) { return r.path; }), stamp);   // 3) mark clean
@@ -82,7 +94,7 @@
       });
     }).then(function () {
       var at = new Date().toISOString(); ls('gh.lastSync', at);
-      setState('Backed up ' + timeStr(at) + (pulled || pushed ? ' (' + pushed + ' sent, ' + pulled + ' received)' : ''), 'ok');
+      setState((live() ? 'Shared with all devices · last checked ' : 'Backed up ') + timeStr(at) + (pulled || pushed ? ' (' + pushed + ' sent, ' + pulled + ' received)' : ''), 'ok');
     }).catch(function (e) {
       var n = L.dirty().length;
       if (e && e.quiet) setState(n ? n + ' changes only on this computer' : (e.message || 'Not backed up'), n ? 'warn' : 'idle');
@@ -105,7 +117,7 @@
     '#ghSyncDlg small{color:#666}';
   var btn, dlg;
   function paint() {
-    if (btn) { btn.dataset.k = state.kind; btn.lastChild.textContent = state.kind === 'busy' ? 'Syncing…' : state.kind === 'ok' ? 'Backed up' : state.kind === 'err' ? 'Backup failed' : state.kind === 'warn' ? 'Not backed up' : 'Backup'; btn.title = state.text; }
+    if (btn) { btn.dataset.k = state.kind; btn.lastChild.textContent = live() && (state.kind === 'busy' || state.kind === 'ok') ? 'Live · shared' : state.kind === 'busy' ? 'Syncing…' : state.kind === 'ok' ? 'Backed up' : state.kind === 'err' ? 'Backup failed' : state.kind === 'warn' ? 'Not backed up' : 'Backup'; btn.title = state.text; }
     var st = document.getElementById('ghSyncSt'); if (st) st.textContent = state.text;
   }
   function el(tag, attrs, kids) { var e = document.createElement(tag); Object.keys(attrs || {}).forEach(function (k) { if (k === 'text') e.textContent = attrs[k]; else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), attrs[k]); else e.setAttribute(k, attrs[k]); }); (kids || []).forEach(function (c) { if (c) e.appendChild(c); }); return e; }
@@ -188,6 +200,13 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
   window.addEventListener('online', function () { syncNow(false); });
   window.addEventListener('offline', function () { setState('Offline. Changes are saved on this computer.', 'warn'); });
-  L.ready.then(function () { setTimeout(function () { syncNow(false); }, 3000); setInterval(function () { syncNow(false); }, EVERY_MS); });
+  L.ready.then(function () {
+    setTimeout(function () { syncNow(false); }, live() ? 300 : 3000);
+    setInterval(function () { syncNow(false); }, live() ? 10000 : EVERY_MS);   // live: check for other devices' changes every 10 s
+  });
+  /* Live: send this device's changes a moment after they are made. */
+  var dt = null;
+  window.addEventListener('ghdb:change', function () { if (!live() || !L.dirty().length) return; clearTimeout(dt); dt = setTimeout(function () { syncNow(false); }, 1200); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && live()) syncNow(false); });
   window.GHSync = { syncNow: syncNow, openDialog: openDialog };
 })();
