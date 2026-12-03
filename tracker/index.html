@@ -5491,7 +5491,7 @@ function render(v) {
     : ui.per === 'fy' ? h('select', { 'aria-label': 'Financial year', onchange: function (e) { ui.m = e.target.value; U.rerender(); } }, (function () { var out = [], y = +fyStart(today().slice(0, 7)).slice(0, 4); for (var i = 0; i < 5; i++) { var s0 = y - i, end = (s0 + 1) + '-06', val = i === 0 ? '' : end; out.push(h('option', { value: val, selected: (ui.m || '') === val || (i === 0 && !ui.m) ? true : null, text: 'FY ' + s0 + '/' + String(s0 + 1).slice(2) + (i === 0 ? ' (to date)' : '') })); } return out; })())
     : h('input', { type: 'month', value: mo(), 'aria-label': 'Month', onchange: function (e) { ui.m = e.target.value || ''; U.rerender(); } });
   if (window.GHVis) {
-    var st = G.state(), who = ((st.op && st.op.name) || st.names[st.id] || '').replace(/\s*\(.*\)\s*$/, '').split(' ')[0];
+    var st = G.state(), who = ((st.op && st.op.name) || st.names[st.id] || '').replace(/\s*\(.*\)\s*$/, '').split(' ')[0]; if (/^(this|you|someone|team)$/i.test(who)) who = '';
     var chips = [];
     if (!who && st.user && st.user.profiles && !ui.askedMe) { ui.askedMe = 1; st.user.profiles([st.id]).then(function (ps) { var n = ps && ps[st.id] && ps[st.id].name; if (n) { st.names[st.id] = n; U.rerender(); } }).catch(function () {}); }
     if (G.level('grader') >= 1) chips.push({ k: 'Finished stock', v: mt(o.stockMt) + (o.avgLoi != null ? ' · ' + U.num(o.avgLoi, 1) + '%' : ''), tip: 'Stock on hand and average LOI', go: function () { go('grader'); } });
