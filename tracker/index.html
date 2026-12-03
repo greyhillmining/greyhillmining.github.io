@@ -6736,12 +6736,43 @@ if ('serviceWorker' in navigator) {
   window.addEventListener('load', function () { navigator.serviceWorker.register('service-worker.js').catch(function (e) { console.warn('Offline mode is off:', e); }); });
 }
 (function () {
+  /* Install button: always shown (unless already running as the installed app). Where the browser can
+     install directly it opens the install prompt; otherwise it shows the steps for this device. */
+  var standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone;
   var deferred = null, b = document.createElement('button');
-  b.id = 'ghInstall'; b.type = 'button'; b.textContent = 'Install app';
-  b.style.cssText = 'display:none;border:1px solid #29a9b2;background:#29a9b2;color:#fff;border-radius:999px;padding:5px 12px;font:600 12px Montserrat,system-ui,sans-serif;cursor:pointer;margin-left:8px';
-  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferred = e; b.style.display = 'inline-block'; });
-  window.addEventListener('appinstalled', function () { b.style.display = 'none'; });
-  b.onclick = function () { if (!deferred) return; deferred.prompt(); deferred.userChoice.finally(function () { deferred = null; b.style.display = 'none'; }); };
+  b.id = 'ghInstall'; b.type = 'button'; b.textContent = '⬇ Install app';
+  b.style.cssText = 'display:' + (standalone ? 'none' : 'inline-block') + ';border:1px solid #29a9b2;background:#29a9b2;color:#fff;border-radius:999px;padding:5px 12px;font:600 12px Montserrat,system-ui,sans-serif;cursor:pointer;margin-left:8px';
+  window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); deferred = e; });
+  window.addEventListener('appinstalled', function () { b.style.display = 'none'; var l = document.getElementById('ghInstallLogin'); if (l) l.style.display = 'none'; });
+  function steps() {
+    var ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), android = /Android/.test(ua);
+    var edge = /Edg[/]/.test(ua), safariMac = /Safari/.test(ua) && !/Chrome|Chromium|Edg/.test(ua) && !ios;
+    if (ios) return ['On iPhone / iPad (use Safari):', '1. Tap the Share button (square with an arrow).', '2. Tap "Add to Home Screen", then "Add".', 'The Greyhill icon appears on your home screen.'];
+    if (android) return ['On Android (Chrome):', '1. Tap the ⋮ menu at the top right.', '2. Tap "Install app" or "Add to Home screen".', '3. Tap "Install".'];
+    if (safariMac) return ['On Mac Safari:', '1. Click File (or the Share button).', '2. Click "Add to Dock".'];
+    if (edge) return ['On Microsoft Edge:', '1. Click the ⋯ menu at the top right.', '2. Click Apps > "Install this site as an app".'];
+    return ['On Chrome (Windows / Mac):', '1. Click the install icon at the right of the address bar (a screen with a down arrow), or', '2. Click the ⋮ menu > "Cast, save and share" > "Install page as app".', '3. Click "Install".'];
+  }
+  function help() {
+    var d = document.getElementById('ghInstallDlg');
+    if (!d) {
+      d = document.createElement('dialog'); d.id = 'ghInstallDlg';
+      d.style.cssText = 'border:0;border-radius:14px;padding:0;max-width:420px;width:calc(100% - 32px);font:14px Montserrat,system-ui,sans-serif;color:#111';
+      document.body.appendChild(d);
+    }
+    d.innerHTML = '';
+    var hd = document.createElement('div'); hd.style.cssText = 'background:#000;color:#fff;padding:16px 18px;border-top:4px solid #29a9b2;font-weight:700;font-size:16px'; hd.textContent = 'Install Greyhill Tracker'; d.appendChild(hd);
+    var bd = document.createElement('div'); bd.style.cssText = 'padding:16px 18px;display:grid;gap:8px;line-height:1.45';
+    steps().forEach(function (t, i) { var p = document.createElement('div'); p.textContent = t; if (!i) p.style.fontWeight = '700'; bd.appendChild(p); });
+    var n = document.createElement('div'); n.style.cssText = 'color:#5b6366;font-size:12.5px;margin-top:6px';
+    n.textContent = 'Once installed it opens like a normal app and works without internet. Everything you enter is saved on the device first and shared with all devices automatically when it is back online.';
+    bd.appendChild(n);
+    var ok = document.createElement('button'); ok.type = 'button'; ok.textContent = 'OK'; ok.style.cssText = 'justify-self:end;font:inherit;font-weight:700;border:0;border-radius:8px;padding:9px 18px;background:#17808a;color:#fff;cursor:pointer'; ok.onclick = function () { d.close(); };
+    bd.appendChild(ok); d.appendChild(bd); d.showModal();
+  }
+  function install() { if (deferred) { var e = deferred; deferred = null; e.prompt(); e.userChoice.then(function (c) { if (c && c.outcome === 'accepted') b.style.display = 'none'; }); } else help(); }
+  b.onclick = install;
+  window.GHInstall = { install: install, standalone: !!standalone };
   var add = function () { (document.querySelector('.bar > .wrap') || document.body).appendChild(b); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', add); else add();
 })();
