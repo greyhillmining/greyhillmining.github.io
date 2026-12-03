@@ -5130,7 +5130,8 @@ document.addEventListener('mousemove', function (e) {
 function X() { return G.state(); }
 function today() { return U.nowIso().slice(0, 10); }
 /* Default month: this month, or the latest month with plant data when this month has none yet. */
-function defMonth() { var t = today().slice(0, 7), L = window.GHPlant && window.GHPlant.latest ? window.GHPlant.latest() : null; return L && L < t && !(window.GHPlant.balance && (function () { try { var b = window.GHPlant.balance(t); return b && b.month; } catch (e) { return null; } })()) ? L : t; }
+function bizThisMonth(t) { try { var S = G.sales; return !!(S && (S.docs().some(function (d) { return (d.date || '').slice(0, 7) === t; }) || (S.receipts && S.receipts().some(function (r) { return (r.date || '').slice(0, 7) === t; })))); } catch (e) { return false; } }
+function defMonth() { var t = today().slice(0, 7); if (bizThisMonth(t)) return t; var L = window.GHPlant && window.GHPlant.latest ? window.GHPlant.latest() : null; return L && L < t && !(window.GHPlant.balance && (function () { try { var b = window.GHPlant.balance(t); return b && b.month; } catch (e) { return null; } })()) ? L : t; }
 function mo() { return ui.per === 'range' && ui.to ? ui.to.slice(0, 7) : (ui.m || defMonth()); }
 function rng() { var f = ui.from || (today().slice(0, 8) + '01'), t = ui.to || today(); return f <= t ? [f, t] : [t, f]; }
 function fyStart(m) { var y = +m.slice(0, 4), mm = +m.slice(5, 7); return (mm >= 7 ? y : y - 1) + '-07'; }
@@ -5203,6 +5204,11 @@ function collect() {
   /* approvals */
   o.apWait = X().approvals.filter(function (a) { return a.status === 'submitted'; }); o.apMine = G.pendingForMe();
   o.drafts = docs.filter(function (d) { return d.status === 'draft' && d.kind === 'invoice'; }).length;
+  /* Orders and invoices not issued yet: shown too, so a new sales order or draft invoice is visible straight away. */
+  var openOrd = docs.filter(function (d) { return d.kind === 'order' && inPer(d.date) && ['cancelled', 'rejected', 'converted'].indexOf(d.status) < 0; });
+  o.ordN = openOrd.length; o.ordV = openOrd.reduce(function (s, d) { return s + cv(S.docTotal(d).total, d.ccy, d.date); }, 0); o.ordMt = openOrd.reduce(function (s, d) { return s + S.docTotal(d).mt; }, 0);
+  var unIss = docs.filter(function (d) { return d.kind === 'invoice' && inPer(d.date) && ['draft', 'submitted', 'approved', 'changes'].indexOf(d.status) >= 0; });
+  o.unIssN = unIss.length; o.unIssV = unIss.reduce(function (s, d) { return s + cv(S.docTotal(d).total, d.ccy, d.date); }, 0);
   return o;
 }
 var HR = { att: {}, leave: [] }, SCM = { reqs: [] };
@@ -5417,7 +5423,8 @@ var SECTIONS = { sales: 'Sales & receivables', buy: 'Purchases & payables', inv:
 function secHd(sec) { var c = window.GHVis && window.GHVis.COL[sec]; return h('div', { class: 'hd-sec', text: SECTIONS[sec], 'data-g': c ? sec : null, style: c ? '--gc:' + c : null }); }
 function widgets(o) {
   var W = [
-    ['sales', 'sales', 'Sales invoiced', function () { return kpi('Sales invoiced', short$(o.salesP), o.invN + ' invoice' + (o.invN === 1 ? '' : 's') + ' · ' + mt(o.salesMtP), 'sdocs'); }],
+    ['sales', 'sales', 'Sales invoiced', function () { return kpi('Sales invoiced', short$(o.salesP), o.invN + ' issued invoice' + (o.invN === 1 ? '' : 's') + ' · ' + mt(o.salesMtP) + (o.unIssN ? ' · ' + o.unIssN + ' not issued yet (' + short$(o.unIssV) + ')' : ''), 'sdocs', o.unIssN ? ['warn', 'Not issued'] : null); }],
+    ['ord', 'sales', 'Sales orders', function () { return kpi('Sales orders', short$(o.ordV), o.ordN + ' order' + (o.ordN === 1 ? '' : 's') + ' · ' + mt(o.ordMt) + ' · not yet invoiced', 'sdocs'); }],
     ['coll', 'sales', 'Cash collected', function () { return kpi('Cash collected', short$(o.collP), o.recN + ' receipt' + (o.recN === 1 ? '' : 's'), 'receipts'); }],
     ['ar', 'sales', 'Customers owe us', function () { return kpi('Customers owe us', short$(o.ar), o.arOver.length ? o.arOver.length + ' overdue · ' + short$(o.arOverAmt) : 'Nothing overdue', 'ar', o.arOver.length ? ['bad', 'Overdue'] : null); }],
     ['ap', 'buy', 'We owe suppliers', function () { return kpi('We owe suppliers', short$(o.ap), (o.apOver.length ? o.apOver.length + ' bills past due · ' : '') + 'bills this period ' + short$(o.spendP), 'ap', o.apOver.length ? ['warn', 'Past due'] : null); }],
@@ -5492,7 +5499,7 @@ function customiser() {
     builder(function (sp) { var id = 'c' + Date.now().toString(36); ui.cTiles[id] = sp; draft.show.push(id); U.toast('Added. Click "Save layout" to keep it.'); U.rerender(); }));
 }
 /* which widgets a role may see at all: hide those whose page the role cannot open */
-var NEEDS = { feed: 'dash', wet: 'dash', sales: 'sdocs', coll: 'receipts', ar: 'ar', ap: 'ap', cash: 'fdash', prod: 'dash', stock: 'grader', disp: 'exports', lab: 'labres', staff: 'attend', low: 'scdash', appr: 'review', chSales: 'sdocs', chStock: 'grader', age: 'ar', activity: 'audit' };
+var NEEDS = { ord: 'sdocs', feed: 'dash', wet: 'dash', sales: 'sdocs', coll: 'receipts', ar: 'ar', ap: 'ap', cash: 'fdash', prod: 'dash', stock: 'grader', disp: 'exports', lab: 'labres', staff: 'attend', low: 'scdash', appr: 'review', chSales: 'sdocs', chStock: 'grader', age: 'ar', activity: 'audit' };
 
 /* ---------- page ---------- */
 function render(v) {
