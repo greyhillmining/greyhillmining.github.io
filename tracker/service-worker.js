@@ -3,7 +3,7 @@
  * so the app opens with no internet. Your data is not here: it lives in IndexedDB (local-db.js).
  * Change VERSION on every release so computers pick up the new version.
  */
-const VERSION = 'greyhill-tracker-ec439d35f5';
+const VERSION = 'greyhill-tracker-4d624521d1';
 const SHELL = [
   './', './index.html', './manifest.json', './local-db.js', './sync.js', './unlock.js',
   './stock.json', './icons/icon-192.png', './icons/icon-512.png', './icons/maskable-512.png',
@@ -24,8 +24,10 @@ self.addEventListener('fetch', e => {
   const same = url.origin === self.location.origin;
   if (!same && !CACHE_HOSTS.includes(url.hostname)) return;   // Supabase API calls always go to the network
   if (req.mode === 'navigate') {                                // the page: newest when online, cached when offline
-    e.respondWith(fetch(req).then(r => { const c = r.clone(); caches.open(VERSION).then(x => x.put('./index.html', c)); return r; })
-      .catch(() => caches.match('./index.html')));
+    // The page: the saved copy opens at once (it is large), and a fresh copy is saved in the background for next time.
+    const net = fetch(req).then(r => { if (r && r.ok) { const c = r.clone(); caches.open(VERSION).then(x => x.put('./index.html', c)); } return r; });
+    e.respondWith(caches.match('./index.html').then(hit => hit || net.catch(() => caches.match('./'))));
+    e.waitUntil(net.catch(() => {}));
     return;
   }
   e.respondWith(caches.match(req).then(hit => {                 // everything else: cached first, refreshed in the background

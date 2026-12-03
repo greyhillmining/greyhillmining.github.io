@@ -18,9 +18,17 @@
     });
   }
   var BAD = 'The username or password is not right.';
-  function signIn(name, pass) {
-    var uname = name.trim().toLowerCase(), box, acct;
-    return fetch('company-data.enc', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('The company data is not available right now.'); return r.json(); }).then(function (b) {
+  /* Start downloading the locked file as soon as the login page shows, so it is ready when the person presses Sign in. */
+  var pre = null;
+  function getBox() {
+    if (!pre) pre = fetch('company-data.enc', { cache: 'no-store' }).then(function (r) { if (!r.ok) throw new Error('The company data is not available right now.'); return r.json(); });
+    pre.catch(function () { pre = null; });
+    return pre;
+  }
+  function signIn(name, pass, step) {
+    var uname = name.trim().toLowerCase(), box, acct; step = step || function () {};
+    step('Checking your login…');
+    return getBox().then(function (b) {
       box = b; return crypto.subtle.digest('SHA-256', enc.encode(uname));
     }).then(function (h) {
       acct = box.users && box.users[hex(h)]; if (!acct) throw new Error(BAD);
@@ -28,13 +36,14 @@
     }).then(function (k) {
       return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(acct.iv) }, k, b64(acct.wk)).catch(function () { throw new Error(BAD); });
     }).then(function (raw) {
+      step('Opening the company data…');
       return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['decrypt']);
     }).then(function (dk) {
       return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(box.iv) }, dk, b64(box.ct));
     }).then(function (buf) {
       var data = JSON.parse(new TextDecoder().decode(buf));
       var role = acct.role || 'staff', who = acct.name || name.trim();
-      ls(K.role, role); ls(K.user, who);
+      ls(K.role, role); ls(K.user, who); step('Loading into this browser…');
       return L.importJson(data).then(function (n) {
         return window.claude.use('user').then(function (u) { return u.id(); }).then(function (id) {
           var docs = {}; docs['erp_roles/' + id] = { role: role, name: who, by: 'login' };
@@ -92,14 +101,15 @@
     f.addEventListener('submit', function (e) {
       e.preventDefault();
       if (!u.value.trim() || !p.value) { msg.className = 'msg err'; msg.textContent = 'Type your username and password.'; return; }
-      go.disabled = true; msg.className = 'msg'; msg.textContent = 'Signing in… this takes a few seconds.';
-      signIn(u.value, p.value).then(function (r) { msg.textContent = 'Welcome, ' + r.name + '. Opening the Tracker…'; setTimeout(function () { location.reload(); }, 500); })
-        .catch(function (err) { go.disabled = false; msg.className = 'msg err'; msg.textContent = (err && err.message) || 'Could not sign in.'; p.select(); });
+      go.disabled = true; msg.className = 'msg'; go.textContent = 'Signing in…';
+      signIn(u.value, p.value, function (t) { msg.textContent = t; }).then(function (r) { msg.textContent = 'Welcome, ' + r.name + '. Opening the Tracker…'; location.reload(); })
+        .catch(function (err) { go.disabled = false; go.textContent = 'Sign in'; msg.className = 'msg err'; msg.textContent = (err && err.message) || 'Could not sign in.'; p.select(); });
     });
     var ph = el('div', { class: 'ph' }, [el('div', { class: 'cap' }, [el('b', { text: 'GREYHILL TRACKER' }), el('span', { text: 'Plant, stock, sales and operations in one place.' })])]);
     if (img) ph.style.backgroundImage = 'url("' + img + '")';
     document.body.appendChild(el('div', { id: 'ghLogin', role: 'main' }, [ph, el('div', { class: 'pn' }, [f])]));
     setTimeout(function () { u.focus(); }, 30);
+    getBox().catch(function () {});
   }
   function chip(s) {
     var out = el('button', { type: 'button', text: 'Sign out', title: 'Sign out and remove the company data from this browser' });
