@@ -5136,7 +5136,7 @@ function mo() { return ui.per === 'range' && ui.to ? ui.to.slice(0, 7) : (ui.m |
 function rng() { var f = ui.from || (today().slice(0, 8) + '01'), t = ui.to || today(); return f <= t ? [f, t] : [t, f]; }
 function fyStart(m) { var y = +m.slice(0, 4), mm = +m.slice(5, 7); return (mm >= 7 ? y : y - 1) + '-07'; }
 function fyLabel(m) { var s = +fyStart(m).slice(0, 4); return 'FY ' + s + '/' + String(s + 1).slice(2); }
-function inPer(date) { if (!date) return false; if (ui.per === 'range') { var R = rng(); return date.slice(0, 10) >= R[0] && date.slice(0, 10) <= R[1]; } var m = date.slice(0, 7); return ui.per === 'month' ? m === mo() : m >= fyStart(mo()) && m <= mo(); }
+function inPer(date) { if (!date) return false; if (ui.per === 'range') { var R = rng(); return date.slice(0, 10) >= R[0] && date.slice(0, 10) <= R[1]; } var m = date.slice(0, 7); if (ui.per === 'month') return m === mo(); var end = mo(), t = today().slice(0, 7); if (!ui.m && t > end && fyStart(t) === fyStart(end)) end = t; /* current FY to date always runs to today */ return m >= fyStart(end) && m <= end; }
 function perLabel() { if (ui.per === 'range') { var R = rng(); return R[0] + ' to ' + R[1]; } if (ui.per === 'fy') return fyLabel(mo()) + ' to date'; var d = new Date(mo() + '-01T00:00:00Z'); return d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }); }
 function to() { return G.ccy(); }
 function cv(a, c, d) { return G.convert(+a || 0, c || 'USD', to(), d) || 0; }
