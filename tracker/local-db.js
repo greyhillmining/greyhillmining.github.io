@@ -190,11 +190,13 @@
       return (localId = id);
     });
   }
+  function myRoleLS() { try { return localStorage.getItem('gh.role') || 'admin'; } catch (e) { return 'admin'; } }
   function myName() { try { return localStorage.getItem('gh.userName') || 'This computer'; } catch (e) { return 'This computer'; } }
   var user = {
     id: myId,
-    isOwner: function () { return Promise.resolve(true); },
-    canEdit: function () { return Promise.resolve(true); },
+    /* Signed in from the website login: the role from the login applies; otherwise this computer's user is the admin. */
+    isOwner: function () { return Promise.resolve(myRoleLS() === 'admin'); },
+    canEdit: function () { return Promise.resolve(myRoleLS() === 'admin'); },
     can: function () { return Promise.resolve(true); },
     profile: function () { return myId().then(function (id) { return { id: id, name: myName() }; }); },
     profiles: function (ids) {
