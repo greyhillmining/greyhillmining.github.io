@@ -46,7 +46,12 @@
   function timeStr(iso) { try { return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch (e) { return iso; } }
 
   /* ---------- the sync itself ---------- */
+  var running = null;
   function syncNow(manual) {
+    if (busy && running) return (running = running.then(function () { return syncOnce(manual); }));   // run again right after the current one
+    return (running = syncOnce(manual));
+  }
+  function syncOnce(manual) {
     if (busy) return Promise.resolve();
     if (!navigator.onLine) { setState('Offline. ' + L.dirty().length + ' changes saved on this computer', 'warn'); return Promise.resolve(); }
     busy = true; setState('Syncing…', 'busy');
@@ -208,5 +213,5 @@
   var dt = null;
   window.addEventListener('ghdb:change', function () { if (!live() || !L.dirty().length) return; clearTimeout(dt); dt = setTimeout(function () { syncNow(false); }, 1200); });
   document.addEventListener('visibilitychange', function () { if (!document.hidden && live()) syncNow(false); });
-  window.GHSync = { syncNow: syncNow, openDialog: openDialog };
+  window.GHSync = { syncNow: syncNow, openDialog: openDialog, live: live };
 })();
