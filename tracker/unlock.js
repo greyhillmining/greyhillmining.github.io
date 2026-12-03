@@ -65,6 +65,8 @@
       document.body.appendChild(hint);
     }
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount); else mount();
+  /* Only offer the button when a locked data file is published. */
+  function start() { fetch('company-data.enc', { method: 'HEAD', cache: 'no-store' }).then(function (r) { if (r.ok) mount(); }).catch(function () {}); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
   window.GHUnlock = { open: open };
 })();
