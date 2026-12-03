@@ -70,7 +70,7 @@
   function session() { try { return JSON.parse(ls(K.login) || 'null'); } catch (e) { return null; } }
 
   var css = el('style', { text:
-    'html.gh-locked body>*:not(#ghLogin){display:none!important}' +
+    'html.gh-locked body>*:not(#ghLogin):not(#ghInstallDlg):not(dialog){display:none!important}' +
     '#ghLogin{position:fixed;inset:0;z-index:9999;display:grid;grid-template-columns:1.15fr 1fr;background:#0b0d0e;font-family:Montserrat,system-ui,sans-serif;color:#fff}' +
     '#ghLogin .ph{background:#111 center/cover no-repeat;position:relative}#ghLogin .ph:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.15),rgba(0,0,0,.75))}' +
     '#ghLogin .ph .cap{position:absolute;left:36px;right:36px;bottom:36px;z-index:1}#ghLogin .ph .cap b{display:block;font-size:30px;letter-spacing:.06em}#ghLogin .ph .cap span{color:#c9d1d3;font-size:14px}' +
@@ -103,6 +103,7 @@
       el('label', {}, [document.createTextNode('Username'), u]),
       el('label', {}, [document.createTextNode('Password'), el('div', { class: 'pw' }, [p, eye])]),
       go, msg,
+      (window.GHInstall && !window.GHInstall.standalone) ? el('button', { type: 'button', id: 'ghInstallLogin', text: '⬇ Install as an app on this device', style: 'font:inherit;font-weight:600;font-size:13.5px;border:1px solid #29a9b2;border-radius:10px;padding:11px;background:transparent;color:#29a9b2;cursor:pointer', onclick: function () { window.GHInstall.install(); } }) : null,
       el('div', { class: 'foot', text: 'Company data is locked and opens only with a valid login. Signing out removes it from this browser. On a shared computer, always sign out when you finish.' })]);
     f.addEventListener('submit', function (e) {
       e.preventDefault();
