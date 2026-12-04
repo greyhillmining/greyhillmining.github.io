@@ -63,7 +63,7 @@
     });
   }
   function signOut() {
-    [K.user, K.role, K.login, K.at, 'gh.sbUrl', 'gh.sbKey', 'gh.sbToken', 'gh.org', 'gh.sbAuth', 'gh.lastSync'].forEach(function (k) { ls(k, null); });
+    [K.user, K.role, K.login, K.at, 'gh.sbUrl', 'gh.sbKey', 'gh.sbToken', 'gh.org', 'gh.sbAuth', 'gh.lastSync', 'gh.packs'].forEach(function (k) { ls(k, null); });
     var done = function () { location.reload(); };
     try { var rq = indexedDB.deleteDatabase('greyhill-tracker'); rq.onsuccess = rq.onerror = rq.onblocked = done; setTimeout(done, 1500); } catch (e) { done(); }
   }
@@ -145,11 +145,35 @@
     document.body.appendChild(el('div', { id: 'ghConnect', role: 'region', 'aria-label': 'Turn on shared data', style: 'position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:60;width:min(560px,calc(100% - 32px));background:#0b0d0e;color:#fff;border:1px solid #29a9b2;border-radius:14px;padding:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;box-shadow:0 10px 30px rgba(0,0,0,.4);font-family:Montserrat,system-ui,sans-serif' }, [
       el('b', { text: 'Share this device\'s data with all devices', style: 'flex-basis:100%;font-size:14px' }), p, go, msg]));
   }
+  /* Data packs: company data prepared outside the Tracker (e.g. maintenance sheets sent to Claude).
+     packs.json is locked with the company sync key, so only signed-in devices can read it. Each pack is
+     added once per device, only for documents this device does not have yet, stamped with the pack date,
+     so anything already changed or deleted on any device wins over it. */
+  function applyPacks() {
+    var tok = ls('gh.sbToken'); if (!tok || !L.has) return Promise.resolve(0);
+    var done = []; try { done = JSON.parse(ls('gh.packs') || '[]'); } catch (e) {}
+    return fetch('packs.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : []; }).then(function (list) {
+      list = (list || []).filter(function (p) { return p && p.id && done.indexOf(p.id) < 0; }); if (!list.length) return 0;
+      return crypto.subtle.digest('SHA-256', new TextEncoder().encode('ghpack|' + tok)).then(function (raw) {
+        return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['decrypt']);
+      }).then(function (k) {
+        var n = 0;
+        return list.reduce(function (pr, p) {
+          return pr.then(function () { return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(p.iv) }, k, b64(p.ct)); }).then(function (buf) {
+            var docs = JSON.parse(new TextDecoder().decode(buf)), paths = Object.keys(docs), add = {};
+            return Promise.all(paths.map(function (path) { return L.has(path).then(function (h) { if (!h) add[path] = docs[path]; }); })).then(function () {
+              n += Object.keys(add).length; return L.importJson({ docs: add }, { updatedAt: p.at });
+            }).then(function () { done.push(p.id); ls('gh.packs', JSON.stringify(done)); });
+          }).catch(function () {});
+        }, Promise.resolve()).then(function () { return n; });
+      });
+    }).catch(function () { return 0; });
+  }
   function start() {
     var s = session();
     fetch('company-data.enc', { method: 'HEAD', cache: 'no-store' }).then(function (r) {
       if (!r.ok) { document.documentElement.classList.remove('gh-locked'); return; }
-      if (s) { chip(s); if (!ls('gh.sbToken')) connectBar(s); } else loginPage();
+      if (s) { chip(s); if (!ls('gh.sbToken')) connectBar(s); else applyPacks(); } else loginPage();
     }).catch(function () { if (s) chip(s); else document.documentElement.classList.remove('gh-locked'); });
   }
   /* When a new version of the Tracker has just been installed, reload once so it is used straight away. */
