@@ -5133,7 +5133,13 @@ function monthsWithReads() { var o = {}; Object.keys(S.reads).forEach(function (
 function allMonths() { var o = {}; months().concat(monthsWithReads()).forEach(function (m) { o[m] = 1; }); return Object.keys(o).sort(); }
 function equipList() { return Object.keys(S.equip).map(function (k) { return Object.assign({ id: k }, S.equip[k]); }).sort(function (a, b) { return (a.sr || 9999) - (b.sr || 9999) || (a.name < b.name ? -1 : 1); }); }
 function areas() { var o = {}; cfg().areas.forEach(function (a) { o[a] = 1; }); equipList().forEach(function (e) { if (e.area) o[e.area] = 1; }); return Object.keys(o); }
-function tzsMoney(v, date) { if (v === null || v === undefined) return '—'; var s = G.money(v, 'TZS', date); return s && s !== '—' ? s : 'TZS ' + n0(v); }
+/* Money follows the currency picked at the top. Bills are kept in TZS; when the bill also states its USD amount,
+   USD views use that figure, other currencies convert at the company rate for the bill date. */
+function CC() { return G.ccy ? G.ccy() : 'USD'; }
+function fac(b, date) { var to = CC(); if (to === 'TZS') return 1; if (to === 'USD' && b && b.usd && b.tzs) return b.usd / b.tzs; var x = G.convert(1, 'TZS', to, date || null); return x == null ? null : x; }
+function fmtC(x, small) { if (x === null || x === undefined || !isFinite(x)) return '—'; var to = CC(), d = small && Math.abs(x) < 1000 ? (Math.abs(x) < 1 ? 4 : 2) : (to === 'TZS' || to === 'KES' || to === 'JPY' ? 0 : 2); return to + ' ' + U.num(x, d); }
+function inC(tzs, b, date, small) { if (tzs === null || tzs === undefined) return '—'; var f = fac(b, date); return f == null ? 'TZS ' + n0(tzs) : fmtC(tzs * f, small); }
+function genFac(fx) { var to = CC(); if (to === 'TZS') return 1; if (to === 'USD' && fx) return 1 / fx; return G.convert(1, 'TZS', to, null); }
 
 /* ---------- CSS ---------- */
 (function () {
@@ -5413,29 +5419,32 @@ function vOver(v) {
   add(v, h('div', { class: 'tiles' },
     U.tile('Energy used', f.kwh != null ? n0(f.kwh) + ' kWh' : '—', f.plant != null ? 'Plant ' + n0(f.plant) + ' · house ' + n0(f.house) : (f.bill.label ? 'Bill ' + f.bill.label : '')),
     U.tile('Maximum demand', f.md != null ? n0(f.md) + ' kVA' : '—', f.bill.meterNo ? 'Meter ' + f.bill.meterNo : ''),
-    U.tile('Electricity bill', f.tzs != null ? tzsMoney(f.tzs, d0) : '—', f.usd != null ? 'USD ' + n0(f.usd) : ''),
-    U.tile('Cost per kWh', f.perKwh != null ? 'TZS ' + n2(f.perKwh) : '—', f.usd && f.kwh ? 'USD ' + U.num(f.usd / f.kwh, 4) : ''),
+    U.tile('Electricity bill', inC(f.tzs, f.bill, d0), CC() !== 'TZS' && f.tzs != null ? 'Billed TZS ' + n0(f.tzs) : ''),
+    U.tile('Cost per kWh', inC(f.perKwh, f.bill, d0, true), ''),
     U.tile('Running hours', f.hrs != null ? n1(f.hrs) + ' h' : '—', f.hrs != null ? n1(f.hrs / 24) + ' running days' : ''),
     U.tile('Production', f.prod != null ? n1(f.prod) + ' t' : '—', f.kwhPerT != null ? n0(f.kwhPerT) + ' kWh per tonne' : ''),
-    U.tile('Power cost per tonne', f.usdPerT != null ? 'USD ' + n2(f.usdPerT) : '—', '')));
+    U.tile('Power cost per tonne', inC(f.tzs != null && f.prod ? f.tzs / f.prod : null, f.bill, d0, true), '')));
   if (f.secs.length) add(v, K.card('Section energy · designed vs actual', 'Bar = actual kWh against the designed monthly kWh for the section.', bars(f.secs.map(function (s) { var u = s.designed ? s.kwh / s.designed : null; return { l: s.name, v: s.kwh, cap: s.designed || null, t: n0(s.kwh) + ' kWh · ' + pct(u), warn: u !== null && u < 0.3, tip: 'Designed ' + n0(s.designed) + ' kWh · ' + n1(s.hrs) + ' h run' }; }))));
   var dk = Object.keys(f.days).sort(); if (dk.length) add(v, K.card('Plant energy per day', 'From the shift running hours (day + night).', cols(dk.map(function (d) { return { l: d.slice(8) + ' ' + mName(m).slice(0, 3), v: f.days[d] }; }))));
   var top = Object.keys(st).map(function (k) { return { k: k, s: st[k], e: S.equip[k] || { name: k } }; }).filter(function (x) { return x.s.load != null; }).sort(function (a, b) { return b.s.load - a.s.load; }).slice(0, 12);
   if (top.length) add(v, K.card('Most loaded components', 'Average kW from the daily readings against the rated kW.', bars(top.map(function (x) { return { l: x.e.name, v: x.s.load, cap: Math.max(1, top[0].s.load), t: pct(x.s.load) + ' · ' + n1(x.s.akw) + ' of ' + n1(x.e.kw) + ' kW', warn: x.s.load > 0.9 }; }))));
   var lowpf = Object.keys(st).map(function (k) { return { e: S.equip[k] || { name: k }, s: st[k] }; }).filter(function (x) { return x.s.apf != null && x.s.apf < 0.85 && x.s.akw > 0; }).sort(function (a, b) { return b.s.akw - a.s.akw; });
   if (lowpf.length) add(v, K.card('Low power factor (under 0.85) · ' + lowpf.length + ' components', 'They draw more current than the work needs. Check capacitors or motor sizing. Largest loads first' + (lowpf.length > 10 ? '; the full list is in Daily readings.' : '.'), K.table(['Component', 'Area', 'Avg PF', 'Avg kW'], lowpf.slice(0, 10).map(function (x) { return [x.e.name, x.e.area || '', n2(x.s.apf), n1(x.s.akw)]; }), [2, 3])));
-  var ms = dataMonths(); if (ms.length) add(v, K.card('Month by month', null, K.table(['Month', 'kWh', 'MD kVA', 'Bill (TZS)', 'USD', 'Hours', 'Production t', 'kWh / t', 'USD / t'], ms.slice().reverse().map(function (x) { var q = monthFig(x); return [mName(x) + (q.bill.label ? ' (' + q.bill.label + ')' : ''), n0(q.kwh), n0(q.md), n0(q.tzs), n0(q.usd), n1(q.hrs), n1(q.prod), n0(q.kwhPerT), n2(q.usdPerT)]; }), [1, 2, 3, 4, 5, 6, 7, 8])));
+  var ms = dataMonths(); if (ms.length) add(v, K.card('Month by month', null, K.table(['Month', 'kWh', 'MD kVA', 'Bill (' + CC() + ')', 'Per kWh', 'Hours', 'Production t', 'kWh / t', 'Cost / t'], ms.slice().reverse().map(function (x) { var q = monthFig(x), dd = q.bill.to || x + '-28'; return [mName(x) + (q.bill.label ? ' (' + q.bill.label + ')' : ''), n0(q.kwh), n0(q.md), inC(q.tzs, q.bill, dd), inC(q.perKwh, q.bill, dd, true), n1(q.hrs), n1(q.prod), n0(q.kwhPerT), inC(q.tzs != null && q.prod ? q.tzs / q.prod : null, q.bill, dd, true)]; }), [1, 2, 3, 4, 5, 6, 7, 8])));
 }
 var BILL_VIEW = [['Billing period', 'label'], ['From', 'from'], ['To', 'to'], ['Meter no.', 'meterNo'], ['Meter reading (kWh)', 'reading', 0], ['Maximum demand (kVA)', 'md', 0], ['Units consumed (kWh)', 'kwh', 0], ['Plant load (kWh)', 'plantKwh', 0], ['House load (kWh)', 'houseKwh', 0],
-  ['Energy charge', 'unitCharge', 0], ['Demand (kVA) charge', 'kvaCharge', 0], ['Service charge', 'service', 0], ['Total before levies', 'subtotal', 0], ['VAT', 'vat', 0], ['REA levy', 'rea', 0], ['EWURA levy', 'ewura', 0], ['Payable (TZS)', 'tzs', 0], ['Payable (USD)', 'usd', 2], ['Payable (INR)', 'inr', 0],
-  ['Running hours', 'runHrs', 2], ['Running days', 'runDays', 1], ['Production (t)', 'prodT', 2], ['Cost per kWh (TZS)', 'costKwhTzs', 2], ['Cost per kWh (USD)', 'costKwhUsd', 4], ['Power cost per tonne (USD)', 'costTonUsd', 2]];
+  ['Energy charge', 'unitCharge', 'c'], ['Demand (kVA) charge', 'kvaCharge', 'c'], ['Service charge', 'service', 'c'], ['Total before levies', 'subtotal', 'c'], ['VAT', 'vat', 'c'], ['REA levy', 'rea', 'c'], ['EWURA levy', 'ewura', 'c'], ['Amount payable', 'tzs', 'c'],
+  ['Running hours', 'runHrs', 2], ['Running days', 'runDays', 1], ['Production (t)', 'prodT', 2], ['Cost per kWh', '_perKwh', 'cs'], ['Power cost per tonne', '_perT', 'cs']];
+function billVal(b, k) { if (k === '_perKwh') return b.tzs != null && b.kwh ? b.tzs / b.kwh : null; if (k === '_perT') return b.tzs != null && b.prodT ? b.tzs / b.prodT : null; return b[k]; }
+function billCell(b, r) { var x = billVal(b, r[1]); if (r[2] === undefined) return x || ''; if (x == null) return '—'; if (r[2] === 'c' || r[2] === 'cs') return inC(x, b, b.to || b.month + '-28', r[2] === 'cs'); return U.num(x, r[2]); }
+function billNum(b, r) { var x = billVal(b, r[1]); if (x == null || r[2] === undefined) return x; if (r[2] === 'c' || r[2] === 'cs') { var f = fac(b, b.to || b.month + '-28'); return f == null ? null : Math.round(x * f * 10000) / 10000; } return x; }
 function vBill(v) {
   var ms = months().filter(function (m) { return S.months[m].bill; });
   var t = cfg().tariff;
-  add(v, K.card('Utility bills', 'One column per billing period. Gaps mean the figure was not in the file or not entered.',
-    ms.length ? K.table(['Item'].concat(ms.map(function (m) { return S.months[m].bill.label || mName(m); })), BILL_VIEW.map(function (r) { return [r[0]].concat(ms.map(function (m) { var x = S.months[m].bill[r[1]]; return r[2] === undefined ? (x || '') : (x == null ? '—' : U.num(x, r[2])); })); }), ms.map(function (x, i) { return i + 1; })) : h('p', { class: 'note', text: 'No bills yet. Add one under Enter data.' }),
+  add(v, K.card('Utility bills', 'One column per billing period, money in ' + CC() + ' (change it with Currency at the top). Gaps mean the figure was not in the file or not entered.',
+    ms.length ? K.table(['Item'].concat(ms.map(function (m) { return S.months[m].bill.label || mName(m); })), BILL_VIEW.map(function (r) { return [r[0]].concat(ms.map(function (m) { return billCell(S.months[m].bill, r); })); }), ms.map(function (x, i) { return i + 1; })) : h('p', { class: 'note', text: 'No bills yet. Add one under Enter data.' }),
     h('p', { class: 'note', text: 'Tariff in use: energy ' + (t.unit != null ? n2(t.unit) + ' TZS/kWh' : 'not set') + ' · demand ' + (t.kva != null ? n0(t.kva) + ' TZS/kVA' : 'not set') + ' · service ' + (t.service != null ? n0(t.service) : 'not set') + ' · VAT ' + pct(t.vat) + ' · REA ' + pct(t.rea) + ' · EWURA ' + pct(t.ewura) }),
-    h('div', { class: 'row' }, K.btn('Download (Excel)', function () { K.xlsx('Electrical-bills.xlsx', { Bills: BILL_VIEW.map(function (r) { var o = { Item: r[0] }; ms.forEach(function (m) { o[S.months[m].bill.label || m] = S.months[m].bill[r[1]]; }); return o; }) }); }))));
+    h('div', { class: 'row' }, K.btn('Download (Excel)', function () { K.xlsx('Electrical-bills-' + CC() + '.xlsx', { Bills: BILL_VIEW.map(function (r) { var o = { Item: r[0] + (r[2] === 'c' || r[2] === 'cs' ? ' (' + CC() + ')' : '') }; ms.forEach(function (m) { o[S.months[m].bill.label || m] = billNum(S.months[m].bill, r); }); return o; }) }); }))));
   var m = curMonth(), x = S.months[m] || {};
   var meter = (x.meter || []).slice().sort(function (a, b) { return a.d < b.d ? -1 : 1; });
   add(v, K.card('Main meter readings', null, h('div', { class: 'row' }, monthPick()),
@@ -5512,16 +5521,16 @@ function genFig(g) {
 function vGen(v) {
   var g = ui.gen || Object.assign({}, cfg().gen); ui.gen = g;
   var spec = [['millKw', 'HV (mill) load, kW'], ['plantKw', 'LV plant load, kW'], ['pf', 'Power factor'], ['kva', 'Generator size, kVA'], ['lPerKwh', 'Diesel use, litres per kWh'], ['diesel', 'Diesel price, TZS per litre'], ['hrsDay', 'Hours per day'], ['days', 'Days per month'], ['tpd', 'Plant feed, tonnes per day'], ['rec', 'Product recovery %'], ['fx', 'TZS per USD']];
-  var out = h('div'), draw = function () { var r = genFig(g); out.textContent = '';
+  var out = h('div'), sd = function (x) { return Math.abs(x) < 1 ? 4 : Math.abs(x) < 1000 ? 2 : 0; }, draw = function () { var r = genFig(g), F = genFac(g.fx || cfg().fx); if (F == null) F = 1; out.textContent = '';
     add(out, h('div', { class: 'tiles' }, U.tile('Total load', n0(r.load) + ' kW', r.kva ? n0(r.kva) + ' kVA demand' + (r.fits === false ? ' · above generator size' : '') : ''), U.tile('Energy per month', n0(r.kwh) + ' kWh', n0(r.fuelL) + ' L diesel (' + n1(r.fuelHr) + ' L/h)'),
-      U.tile('Generator cost / month', 'TZS ' + n0(r.dg), r.fx ? 'USD ' + n0(r.dg / r.fx) : ''), U.tile('Grid cost / month', 'TZS ' + n0(r.grid), r.fx ? 'USD ' + n0(r.grid / r.fx) : ''),
-      U.tile('Cost per kWh (TZS)', n0(r.dgKwh) + ' vs ' + n0(r.gridKwh), 'Generator vs grid' + (r.dgKwh && r.gridKwh ? ' · ' + n1(r.dgKwh / r.gridKwh) + '× dearer' : '')),
-      U.tile('Power cost per tonne (USD)', r.dgT != null ? n0(r.dgT) + ' vs ' + n0(r.gridT) : '—', r.prod ? 'Generator vs grid · ' + n0(r.prod) + ' t product per month' : 'Set feed and recovery')));
-    add(out, bars([{ l: 'Generator', v: r.dg, t: 'TZS ' + n0(r.dg) }, { l: 'Grid', v: r.grid, t: 'TZS ' + n0(r.grid) }]));
+      U.tile('Generator cost / month', fmtC(r.dg * F), ''), U.tile('Grid cost / month', fmtC(r.grid * F), ''),
+      U.tile('Cost per kWh (' + CC() + ')', U.num(r.dgKwh * F, sd(r.dgKwh * F)) + ' vs ' + U.num(r.gridKwh * F, sd(r.gridKwh * F)), 'Generator vs grid' + (r.dgKwh && r.gridKwh ? ' · ' + n1(r.dgKwh / r.gridKwh) + '× dearer' : '')),
+      U.tile('Power cost per tonne (' + CC() + ')', r.prod ? U.num(r.dg / r.prod * F, sd(r.dg / r.prod * F)) + ' vs ' + U.num(r.grid / r.prod * F, sd(r.grid / r.prod * F)) : '—', r.prod ? 'Generator vs grid · ' + n0(r.prod) + ' t product per month' : 'Set feed and recovery')));
+    add(out, bars([{ l: 'Generator', v: r.dg, t: fmtC(r.dg * F) }, { l: 'Grid', v: r.grid, t: fmtC(r.grid * F) }]));
   };
   var inputs = h('div', { class: 'formgrid' }, spec.map(function (s) { var inp = h('input', { type: 'number', step: 'any', value: g[s[0]] == null ? '' : g[s[0]], oninput: function () { g[s[0]] = inp.value === '' ? null : +inp.value; draw(); } }); return U.lab(s[1], inp); }));
   draw();
-  add(v, K.card('Generator vs grid', 'Monthly cost of running the plant on a diesel generator compared with the grid tariff (energy, demand, service, VAT and levies). Change any figure to test a case.', inputs, out,
+  add(v, K.card('Generator vs grid', 'Monthly cost of running the plant on a diesel generator compared with the grid tariff (energy, demand, service, VAT and levies), shown in ' + CC() + '. Diesel price and tariff are typed in TZS. Change any figure to test a case.', inputs, out,
     h('div', { class: 'row' }, K.btn('Save as default', function () { saveCfg({ gen: g }, 'Generator comparison changed').then(function () { U.toast('Saved.'); }).catch(K.fail); }, true, !can(3)), K.btn('Reset', function () { ui.gen = null; U.rerender(); })),
     h('p', { class: 'note', text: 'Diesel use varies with the generator make and load. Grid figures use the tariff under Enter data › Tariff & settings.' })));
 }
