@@ -233,6 +233,8 @@
       recs.forEach(function (r) { r.dirty = false; r.dirtyKey = 0; });
       return tx('docs', 'readwrite', function (s) { recs.forEach(function (r) { s.put(r); }); });
     },
+    /* true when this device holds the document (also when it was deleted here), once local data has loaded */
+    has: function (path) { return ready.then(function () { return !!mem.get(path); }); },
     exportJson: function () {
       var out = { app: 'greyhill-tracker', version: 1, exportedAt: new Date().toISOString(), docs: {} };
       mem.forEach(function (r) { if (!r.deleted) out.docs[r.path] = r.data; });
