@@ -4462,7 +4462,13 @@ function leaveCard() {
     return [emp(l.emp).name, l.type, l.from, l.to, String(l.days || ''), l.reason || '', h('span', { class: 'row', style: 'gap:4px;margin:0' }, K.btn('Approve', function () { decideLeave(l, 'approved'); }, true), K.btn('Reject', function () { decideLeave(l, 'rejected'); }))];
   }), [4]));
 }
-G.hr = { employees: function () { return S.emps; }, active: active, leaveForMe: leaveForMe, leaveCard: leaveCard };
+/* Employer cost of payroll for a month (gross + employer contributions), per currency. Only months with attendance marked count. */
+function payrollCost(m) {
+  var stats = monthStats(m); if (!Object.keys(stats).length) return null; var st = set(), out = {};
+  S.emps.filter(function (x) { return x.status !== 'Left' || stats[x.id]; }).forEach(function (x) { var s = stats[x.id] || { P: 0, A: 0, L: 0, S: 0, O: 0, H: 0, T: 0, hrs: 0, ot: 0 }, p = pay(x, s, st, m), c = x.ccy || 'TZS'; out[c] = (out[c] || 0) + p.gross + p.erCost; });
+  return out;
+}
+G.hr = { payrollCost: payrollCost, employees: function () { return S.emps; }, active: active, leaveForMe: leaveForMe, leaveCard: leaveCard };
 })();
 
 </script>
@@ -4651,6 +4657,206 @@ function renderTrips(v) {
   }), [5, 6, 7, 8], { empty: 'No trips in this period.' })));
 }
 G.supply = { stock: stock, moves: function () { return S.moves; }, items: function () { return S.items; }, trips: function () { return S.trips; } };
+})();
+
+</script>
+<script>
+/* Greyhill Tracker · Finance › Profit & cost.
+ * Brings together what the other modules already record:
+ *   revenue   = issued sales invoices less credit notes (ex VAT), by product and quality
+ *   costs     = supplier bills (ex VAT, less debit notes) + direct expenses + electricity bill + payroll,
+ *               by category and cost centre; each source can be switched off to avoid counting twice
+ *   tonnes    = dry production from the plant logsheet, tonnes sold from invoice lines
+ * and works out cost per tonne produced, cost of the tonnes sold, gross margin and the period result.
+ * Every amount is converted to the currency picked in the header at the rate on its own date. */
+(function () {
+'use strict';
+var G = window.GHX, U = G.util, h = U.h, add = U.add, K = G.kit;
+G.registerTab({ id: 'profit', label: 'Profit & cost', group: 'fin', def: { admin: 3, director: 1, pm: 1, manager: 1, staff: 0 } }, render);
+var ui = { mode: 'fy', m: null, fy: null, from: null, to: null, ex: null };
+var SRC = [['bills', 'Supplier bills'], ['exp', 'Expenses (bank / cash)'], ['power', 'Electricity bill'], ['pay', 'Payroll']];
+var on = { bills: true, exp: true, power: true, pay: true };
+try { var sv = JSON.parse(localStorage.getItem('gh-profit-src') || 'null'); if (sv) Object.keys(on).forEach(function (k) { if (typeof sv[k] === 'boolean') on[k] = sv[k]; }); } catch (e) {}
+var FIN = { tx: [] };
+G.onData('cashtx', function (d) { FIN.tx = d; });
+
+var css = document.createElement('style');
+css.textContent = '#v-profit{--s1:#00909c;--s2:#c08a1c}@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) #v-profit{--s1:#29a9b2;--s2:#c8902a}}:root[data-theme="dark"] #v-profit{--s1:#29a9b2;--s2:#c8902a}' +
+  '.pf-pl td,.pf-pl th{padding:7px 10px}.pf-pl tr.sum td{font-weight:700;border-top:2px solid var(--fg)}.pf-pl tr.sub td{color:var(--muted)}.pf-pl td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}' +
+  '.pf-neg{color:#c0392b}@media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .pf-neg{color:#ff8a80}}:root[data-theme="dark"] .pf-neg{color:#ff8a80}' +
+  '.pf-how{font-size:13px;line-height:1.55}.pf-how li{margin:3px 0}.pf-src{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center}.pf-src label{display:inline-flex;gap:6px;align-items:center;font-size:13px}';
+document.head.appendChild(css);
+
+function nowM() { return K.month(); }
+function fyStart(m) { var y = +m.slice(0, 4), mo = +m.slice(5, 7); return mo >= 7 ? y : y - 1; }
+function fyLabel(y) { return 'FY ' + y + '/' + String((y + 1) % 100).padStart(2, '0'); }
+function addM(m, n) { var d = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1 + n, 1)); return d.toISOString().slice(0, 7); }
+function mName(m) { return new Date(m + '-01T00:00:00Z').toLocaleString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' }); }
+function mLong(m) { return new Date(m + '-01T00:00:00Z').toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }); }
+function to() { return G.ccy(); }
+function dp() { return /^(TZS|JPY|KES|UGX)$/.test(to()) ? 0 : 2; }
+function cv(a, c, d) { var v = G.convert(+a || 0, c || 'USD', to(), d || null); return v === null ? null : v; }
+function f$(v) { return v === null || v === undefined || !isFinite(v) ? '—' : to() + ' ' + U.num(v, dp()); }
+function fT(v) { return v === null || v === undefined || !isFinite(v) ? '—' : U.num(v, 2) + ' t'; }
+function pct(v) { return v === null || !isFinite(v) ? '—' : U.num(v * 100, 1) + '%'; }
+function neg(text, v) { return v < 0 ? h('span', { class: 'pf-neg', text: text }) : text; }
+
+/* months covered by the chosen period */
+function period() {
+  var cur = nowM();
+  if (ui.mode === 'month') { var m = ui.m || defaultMonth(); return { ms: [m], label: mLong(m) }; }
+  if (ui.mode === 'range') { var a = ui.from || addM(cur, -5), b = ui.to || cur; if (b < a) { var t = a; a = b; b = t; } var ms = []; for (var x = a; x <= b; x = addM(x, 1)) ms.push(x); return { ms: ms, label: mName(a) + ' to ' + mName(b) }; }
+  var y = ui.fy || fyStart(cur), out = []; for (var i = 0; i < 12; i++) out.push(addM(y + '-07', i));
+  return { ms: out.filter(function (m) { return m <= cur; }), label: fyLabel(y) + (y === fyStart(cur) ? ' to date' : '') };
+}
+function defaultMonth() { var P = window.GHPlant, l = P && P.latest ? P.latest() : null; return l || nowM(); }
+
+/* ---------- gather ---------- */
+function gather(ms) {
+  var inM = {}; ms.forEach(function (m) { inM[m] = 1; });
+  var R = { rev: [], cost: [], prod: {}, feed: {}, missingFx: 0, notes: [] };
+  var push = function (list, o) { if (o.amt === null) { R.missingFx++; return; } list.push(o); };
+  // revenue
+  ((G.sales && G.sales.docs()) || []).forEach(function (d) {
+    if ((d.kind !== 'invoice' && d.kind !== 'credit') || d.status !== 'issued' || !d.date || !inM[d.date.slice(0, 7)]) return;
+    var sg = d.kind === 'credit' ? -1 : 1, m = d.date.slice(0, 7);
+    (d.lines || []).forEach(function (l) { push(R.rev, { m: m, kind: d.kind, no: d.no || '', product: l.product || 'Other', grade: l.grade || 'Not stated', mt: sg * (+l.mt || 0), amt: cv(sg * (+l.mt || 0) * (+l.price || 0), d.ccy, d.date) }); });
+    if (+d.discount) push(R.rev, { m: m, kind: 'discount', no: d.no || '', product: 'Discounts given', grade: '', mt: 0, amt: cv(-sg * d.discount, d.ccy, d.date) });
+    if (+d.freight) push(R.rev, { m: m, kind: 'freight', no: d.no || '', product: 'Freight & insurance charged', grade: '', mt: 0, amt: cv(sg * d.freight, d.ccy, d.date) });
+  });
+  // supplier bills
+  if (on.bills) ((G.purchases && G.purchases.docs()) || []).forEach(function (d) {
+    if ((d.kind !== 'bill' && d.kind !== 'debit') || (d.status !== 'issued' && d.status !== 'closed') || !d.date || !inM[d.date.slice(0, 7)]) return;
+    var sg = d.kind === 'debit' ? -1 : 1;
+    (d.lines || []).forEach(function (l) { push(R.cost, { m: d.date.slice(0, 7), src: 'Supplier bills', ref: d.no || d.ref || '', cat: l.cat || 'Other', cc: l.costCentre || 'Not set', amt: cv(sg * (+l.qty || 0) * (+l.price || 0), d.ccy, d.date) }); });
+  });
+  // direct expenses
+  if (on.exp) FIN.tx.forEach(function (t) {
+    if (t.kind !== 'expense' || ['cancelled', 'submitted', 'rejected'].indexOf(t.status) >= 0 || !t.date || !inM[t.date.slice(0, 7)]) return;
+    push(R.cost, { m: t.date.slice(0, 7), src: 'Expenses', ref: t.no || '', cat: t.category || 'Other', cc: t.cc || 'Not set', amt: cv(+t.amount, t.ccy, t.date) });
+  });
+  // electricity bill (Engineering › Electrical)
+  if (on.power && window.GHElec) {
+    var E = GHElec.state(), bc = (E.cfg && E.cfg.billCcy) || 'TZS';
+    ms.forEach(function (m) { var x = E.months && E.months[m]; if (!x || !x.bill) return; var b = GHElec.billCalc(x.bill); if (!b || !b.tzs) return; push(R.cost, { m: m, src: 'Electricity bill', ref: b.label || m, cat: 'Electricity (utility bill)', cc: 'Plant', amt: cv(b.tzs, bc, b.to || m + '-28') }); });
+  }
+  // payroll (People › Payroll sheet)
+  if (on.pay && G.hr && G.hr.payrollCost) ms.forEach(function (m) { var p = G.hr.payrollCost(m); if (!p) return; Object.keys(p).forEach(function (c) { if (p[c]) push(R.cost, { m: m, src: 'Payroll', ref: m, cat: 'Salaries & wages', cc: 'Payroll', amt: cv(p[c], c, m + '-28') }); }); });
+  // production
+  var P = window.GHPlant;
+  ms.forEach(function (m) { var b = P && P.balance ? P.balance(m) : null, o = b && b.month; R.prod[m] = o ? o.prod || 0 : null; R.feed[m] = o ? o.feed || 0 : null; });
+  return R;
+}
+function sum(list, f) { return list.reduce(function (s, x) { return s + (f ? f(x) : x.amt); }, 0); }
+function groupBy(list, key) { var o = {}; list.forEach(function (x) { var k = typeof key === 'function' ? key(x) : x[key]; (o[k] = o[k] || []).push(x); }); return o; }
+
+/* ---------- view ---------- */
+function render(v) {
+  var p = period(), R = gather(p.ms);
+  var rev = sum(R.rev), soldT = sum(R.rev.filter(function (x) { return x.kind === 'invoice' || x.kind === 'credit'; }), function (x) { return x.mt; });
+  var cost = sum(R.cost), prodT = p.ms.reduce(function (s, m) { return s + (R.prod[m] || 0); }, 0), prodMonths = p.ms.filter(function (m) { return R.prod[m]; }).length;
+  var cpt = prodT > 0 ? cost / prodT : null, cogs = cpt !== null ? soldT * cpt : null, gm = cogs !== null ? rev - cogs : null, asp = soldT > 0 ? rev / soldT : null;
+  var result = rev - cost;
+
+  add(v, h('div', { class: 'sec' }, U.secHead('Profit & cost', 'Revenue, costs and margin for the period, from the invoices, bills, expenses, electricity bill, payroll and production already in the app. Amounts are in ' + to() + ' at the rate on each document\'s date.'),
+    controls(), sources()));
+  if (R.missingFx) add(v, h('div', { class: 'banner', text: R.missingFx + ' amounts were left out because no exchange rate is set for their currency. Add the rate in Admin › Company & currency.' }));
+
+  add(v, h('div', { class: 'tiles' },
+    U.tile('Revenue', f$(rev), U.num(soldT, 2) + ' t sold' + (asp !== null ? ' · ' + f$(asp) + ' per t' : '')),
+    U.tile('Total costs', f$(cost), R.cost.length + ' cost lines · ' + p.label),
+    U.tile('Dry production', fT(prodT), prodMonths + ' of ' + p.ms.length + ' months with plant data'),
+    U.tile('Cost per tonne produced', cpt !== null ? f$(cpt) : '—', cpt !== null ? 'total costs ÷ dry tonnes' : 'needs production data'),
+    U.tile('Gross margin', gm !== null ? f$(gm) : '—', gm !== null && rev ? pct(gm / rev) + ' of revenue' + (soldT ? ' · ' + f$(gm / soldT) + ' per t sold' : '') : 'needs production and sales'),
+    U.tile('Result for the period', f$(result), 'revenue − all costs' + (rev ? ' · ' + pct(result / rev) : ''))));
+
+  // P&L statement
+  var byCat = groupBy(R.cost, 'cat'), cats = Object.keys(byCat).sort(function (a, b) { return sum(byCat[b]) - sum(byCat[a]); });
+  var revProd = sum(R.rev.filter(function (x) { return x.kind === 'invoice'; })), cred = sum(R.rev.filter(function (x) { return x.kind === 'credit'; })), disc = sum(R.rev.filter(function (x) { return x.kind === 'discount'; })), frt = sum(R.rev.filter(function (x) { return x.kind === 'freight'; }));
+  var row = function (label, val, cls, note) { return h('tr', cls ? { class: cls } : null, h('td', { text: label }), h('td', { class: 'n' }, neg(val === null ? '—' : f$(val), val || 0)), h('td', { class: 'muted small', text: note || '' })); };
+  add(v, K.card('Profit and loss, ' + p.label, 'Costs are counted in the month of the bill or expense. The margin part values the tonnes sold at this period\'s cost per tonne produced.',
+    h('div', { class: 'tbl' }, h('table', { class: 'pf-pl' }, h('tbody', null,
+      row('Product sales', revProd, null, U.num(sum(R.rev.filter(function (x) { return x.kind === 'invoice'; }), function (x) { return x.mt; }), 2) + ' t invoiced'),
+      cred ? row('Less credit notes', cred, 'sub') : null, disc ? row('Less discounts', disc, 'sub') : null, frt ? row('Freight & insurance charged', frt, 'sub') : null,
+      row('Revenue', rev, 'sum'),
+      cats.map(function (c) { return row(c, -sum(byCat[c]), 'sub', pct(cost ? sum(byCat[c]) / cost : null) + ' of costs'); }),
+      row('Total costs', -cost, 'sum', cpt !== null ? f$(cpt) + ' per t produced' : ''),
+      row('Result for the period (revenue − all costs)', result, 'sum', rev ? pct(result / rev) + ' of revenue' : ''),
+      h('tr', null, h('td', { colspan: '3', class: 'muted small', style: 'padding-top:16px', text: 'Margin on the tonnes sold' })),
+      row('Revenue', rev, 'sub'),
+      row('Cost of tonnes sold', cogs === null ? null : -cogs, null, cpt !== null ? U.num(soldT, 2) + ' t × ' + f$(cpt) : 'needs dry production for the period'),
+      row('Gross margin', gm, 'sum', gm !== null && rev ? pct(gm / rev) + ' of revenue' : ''),
+      cogs !== null ? row('Cost of tonnes produced but not sold (stock build-up)', cost - cogs, 'sub', U.num(prodT - soldT, 2) + ' t') : null)))));
+
+  // monthly trend
+  var rm = groupBy(R.rev, 'm'), cm = groupBy(R.cost, 'm');
+  var trend = p.ms.map(function (m) { var r = sum(rm[m] || []), c = sum(cm[m] || []), t = (rm[m] || []).filter(function (x) { return x.kind === 'invoice' || x.kind === 'credit'; }).reduce(function (s, x) { return s + x.mt; }, 0), pr = R.prod[m]; return { m: m, rev: r, cost: c, sold: t, prod: pr, cpt: pr ? c / pr : null, res: r - c }; });
+  if (p.ms.length > 1) add(v, K.card('Month by month', 'Revenue and costs per month. Hover a month for the figures.', chart(trend),
+    K.table(['Month', 'Dry production', 'Tonnes sold', 'Revenue', 'Costs', 'Cost per t produced', 'Result'], trend.map(function (r) { return [mName(r.m), r.prod === null ? '—' : fT(r.prod), fT(r.sold), f$(r.rev), f$(r.cost), r.cpt === null ? '—' : f$(r.cpt), neg(f$(r.res), r.res)]; }), [1, 2, 3, 4, 5, 6])));
+
+  // revenue by product and quality
+  var pg = groupBy(R.rev.filter(function (x) { return x.kind === 'invoice' || x.kind === 'credit'; }), function (x) { return x.product + '|' + x.grade; });
+  var pr = Object.keys(pg).map(function (k) { var l = pg[k], t = sum(l, function (x) { return x.mt; }), a = sum(l); return { p: k.split('|')[0], g: k.split('|')[1], t: t, a: a, asp: t ? a / t : null, gm: cpt !== null && t ? a - t * cpt : null }; }).sort(function (a, b) { return b.a - a.a; });
+  add(v, K.card('Revenue by product and quality', 'From the invoice lines. Margin uses the period\'s cost per tonne produced, the same for every grade.',
+    K.table(['Product', 'Quality / grade', 'Tonnes sold', 'Revenue', 'Average price per t', 'Margin', 'Margin per t'], pr.map(function (r) { return [r.p, r.g, fT(r.t), f$(r.a), r.asp === null ? '—' : f$(r.asp), r.gm === null ? '—' : neg(f$(r.gm), r.gm), r.gm === null || !r.t ? '—' : neg(f$(r.gm / r.t), r.gm)]; }), [2, 3, 4, 5, 6], { empty: 'No issued invoices in this period.' })));
+
+  // costs by cost centre and by source
+  var cc = groupBy(R.cost, 'cc'), ccs = Object.keys(cc).sort(function (a, b) { return sum(cc[b]) - sum(cc[a]); });
+  var bs = groupBy(R.cost, 'src');
+  add(v, h('div', { class: 'grid2' },
+    K.card('Costs by cost centre', 'Where the money went: pit, plant, transport and so on.', K.table(['Cost centre', 'Amount', 'Share', 'Per t produced'], ccs.map(function (k) { var a = sum(cc[k]); return [k, f$(a), pct(cost ? a / cost : null), prodT ? f$(a / prodT) : '—']; }), [1, 2, 3], { empty: 'No costs in this period.' })),
+    K.card('Costs by source', 'Untick a source above if the same cost is also entered another way.', K.table(['Source', 'Lines', 'Amount', 'Share'], Object.keys(bs).map(function (k) { var a = sum(bs[k]); return [k, String(bs[k].length), f$(a), pct(cost ? a / cost : null)]; }), [1, 2, 3], { empty: 'No costs in this period.' }))));
+
+  // how it is worked out
+  add(v, h('details', { class: 'card pf-how' }, h('summary', null, h('b', { text: 'How these figures are worked out' })), h('ul', null,
+    h('li', { text: 'Revenue: issued sales invoices (product lines, less discounts, plus freight charged) minus issued credit notes, without VAT. Draft or waiting invoices are not counted.' }),
+    h('li', { text: 'Tonnes sold: the MT on those invoice lines. Dry production: the plant logsheet (Operations), month by month.' }),
+    h('li', { text: 'Costs: supplier bills without VAT, less debit notes; expenses posted from bank or cash; the electricity bill from Engineering › Electrical; payroll employer cost (gross pay plus employer contributions) for months with attendance marked.' }),
+    h('li', { text: 'Cost per tonne produced = total costs ÷ dry tonnes produced. Cost of tonnes sold = tonnes sold × cost per tonne produced. Gross margin = revenue − cost of tonnes sold.' }),
+    h('li', { text: 'Result for the period = revenue − all costs of the period. It differs from gross margin when you produce more or less than you sell (stock builds up or runs down).' }),
+    h('li', { text: 'Not included yet: depreciation of plant and equipment, loan interest, income tax and royalties unless they are entered as bills or expenses.' }))));
+}
+function controls() {
+  var cur = nowM(), fy0 = fyStart(cur), fys = []; for (var y = fy0; y >= fy0 - 3; y--) fys.push([String(y), fyLabel(y)]);
+  var mode = K.select([['month', 'One month'], ['fy', 'Financial year'], ['range', 'Month range']], ui.mode, { 'aria-label': 'Period type', onchange: function (e) { ui.mode = e.target.value; U.rerender(); } });
+  var opts = function () { var o = []; for (var i = 0; i < 36; i++) { var m = addM(cur, -i); o.push([m, mName(m)]); } return o; };
+  var pick = ui.mode === 'month' ? K.select(opts(), ui.m || defaultMonth(), { 'aria-label': 'Month', onchange: function (e) { ui.m = e.target.value; U.rerender(); } })
+    : ui.mode === 'fy' ? K.select(fys, String(ui.fy || fy0), { 'aria-label': 'Financial year', onchange: function (e) { ui.fy = +e.target.value; U.rerender(); } })
+    : h('span', { class: 'row', style: 'margin:0;gap:6px' }, K.select(opts(), ui.from || addM(cur, -5), { 'aria-label': 'From month', onchange: function (e) { ui.from = e.target.value; U.rerender(); } }), h('span', { text: 'to' }), K.select(opts(), ui.to || cur, { 'aria-label': 'To month', onchange: function (e) { ui.to = e.target.value; U.rerender(); } }));
+  return h('div', { class: 'row' }, U.lab('Period', mode), U.lab(ui.mode === 'fy' ? 'Year' : ui.mode === 'month' ? 'Month' : 'Months', pick), h('button', { onclick: exportXlsx }, '↓ Excel'), h('button', { onclick: function () { window.print(); } }, 'Print / PDF'));
+}
+function sources() {
+  return h('div', { class: 'pf-src' }, h('span', { class: 'muted small', text: 'Costs to include:' }), SRC.map(function (s) {
+    var cb = h('input', { type: 'checkbox', checked: on[s[0]] ? true : null, onchange: function (e) { on[s[0]] = e.target.checked; try { localStorage.setItem('gh-profit-src', JSON.stringify(on)); } catch (x) {} U.rerender(); } });
+    return h('label', null, cb, s[1]);
+  }));
+}
+function chart(rows) {
+  var max = Math.max.apply(null, rows.map(function (r) { return Math.max(r.rev, r.cost); }).concat([0]));
+  if (max <= 0) return h('p', { class: 'note', text: 'No revenue or costs in these months yet.' });
+  return h('div', null, h('div', { class: 'hd-legend' }, h('span', null, h('i', { style: 'background:var(--s1)' }), 'Revenue'), h('span', null, h('i', { style: 'background:var(--s2)' }), 'Costs')),
+    h('div', { class: 'hd-cols', role: 'img', 'aria-label': 'Revenue and costs by month' }, rows.map(function (r) {
+      var t = mName(r.m) + '\nRevenue ' + f$(r.rev) + '\nCosts ' + f$(r.cost) + '\nResult ' + f$(r.res);
+      return h('div', { class: 'hd-col', 'data-tip': t, title: t, tabindex: '0', 'aria-label': t.replace(/\n/g, ', ') },
+        h('i', { class: 'b', style: 'height:' + (r.rev / max * 100) + '%;background:var(--s1)' }), h('i', { class: 'b', style: 'height:' + (r.cost / max * 100) + '%;background:var(--s2)' }));
+    })),
+    h('div', { class: 'hd-xl' }, rows.map(function (r) { return h('span', { text: mName(r.m).split(' ')[0] }); })));
+}
+function exportXlsx() {
+  var p = period(), R = gather(p.ms), c = to();
+  var rev = sum(R.rev), cost = sum(R.cost), soldT = sum(R.rev.filter(function (x) { return x.kind === 'invoice' || x.kind === 'credit'; }), function (x) { return x.mt; }), prodT = p.ms.reduce(function (s, m) { return s + (R.prod[m] || 0); }, 0);
+  var cpt = prodT ? cost / prodT : null, r2 = function (x) { return x === null ? '' : Math.round(x * 100) / 100; };
+  var summary = [['Period', p.label], ['Currency', c], ['Revenue', r2(rev)], ['Tonnes sold', r2(soldT)], ['Dry production (t)', r2(prodT)], ['Total costs', r2(cost)], ['Cost per tonne produced', r2(cpt)],
+    ['Cost of tonnes sold', cpt === null ? '' : r2(soldT * cpt)], ['Gross margin', cpt === null ? '' : r2(rev - soldT * cpt)], ['Result for the period', r2(rev - cost)], ['Costs included', SRC.filter(function (s) { return on[s[0]]; }).map(function (s) { return s[1]; }).join(', ')]].map(function (a) { return { Item: a[0], Value: a[1] }; });
+  K.xlsx('Profit-and-cost-' + p.label.replace(/[^\w]+/g, '-') + '.xlsx', {
+    Summary: summary,
+    Revenue: R.rev.map(function (x) { var o = { Month: x.m, Document: x.no, Type: x.kind, Product: x.product, Grade: x.grade, Tonnes: r2(x.mt) }; o['Amount ' + c] = r2(x.amt); return o; }),
+    Costs: R.cost.map(function (x) { var o = { Month: x.m, Source: x.src, Reference: x.ref, Category: x.cat, 'Cost centre': x.cc }; o['Amount ' + c] = r2(x.amt); return o; }),
+    Months: p.ms.map(function (m) { var r = sum(R.rev.filter(function (x) { return x.m === m; })), k = sum(R.cost.filter(function (x) { return x.m === m; })), o = { Month: m, 'Dry production (t)': R.prod[m] === null ? '' : r2(R.prod[m]) }; o['Revenue ' + c] = r2(r); o['Costs ' + c] = r2(k); o['Result ' + c] = r2(r - k); return o; })
+  });
+}
+/* For the company dashboard and other modules */
+G.profit = { summary: function (ms) { var R = gather(ms), rev = sum(R.rev), cost = sum(R.cost), prodT = ms.reduce(function (s, m) { return s + (R.prod[m] || 0); }, 0); return { rev: rev, cost: cost, prodT: prodT, cpt: prodT ? cost / prodT : null, result: rev - cost }; } };
 })();
 
 </script>
@@ -6861,6 +7067,7 @@ function widgets(o) {
     ['coll', 'sales', 'Cash collected', function () { return kpi('Cash collected', short$(o.collP), o.recN + ' receipt' + (o.recN === 1 ? '' : 's'), 'receipts'); }],
     ['ar', 'sales', 'Customers owe us', function () { return kpi('Customers owe us', short$(o.ar), o.arOver.length ? o.arOver.length + ' overdue · ' + short$(o.arOverAmt) : 'Nothing overdue', 'ar', o.arOver.length ? ['bad', 'Overdue'] : null); }],
     ['ap', 'buy', 'We owe suppliers', function () { return kpi('We owe suppliers', short$(o.ap), (o.apOver.length ? o.apOver.length + ' bills past due · ' : '') + 'bills this period ' + short$(o.spendP), 'ap', o.apOver.length ? ['warn', 'Past due'] : null); }],
+    ['profit', 'fin', 'Profit for the period', function () { if (!G.profit) return kpi('Profit for the period', '—', '', 'profit'); var ms = [], t = today().slice(0, 7); for (var i = 0; i < 48; i++) { var d = new Date(Date.UTC(+t.slice(0, 4), +t.slice(5, 7) - 1 - i, 1)).toISOString().slice(0, 7); if (inPer(d + '-15') || (ui.per === 'range' && d >= rng()[0].slice(0, 7) && d <= rng()[1].slice(0, 7))) ms.push(d); } var q = G.profit.summary(ms.reverse()); return kpi('Profit for the period', short$(q.result), 'Revenue ' + short$(q.rev) + ' · costs ' + short$(q.cost) + (q.cpt !== null ? ' · ' + short$(q.cpt) + ' per t produced' : ''), 'profit', q.result < 0 ? ['bad', 'Loss'] : null); }],
     ['cash', 'fin', 'Cash and bank', function () { return kpi('Cash and bank', o.accN ? short$(o.cash) : '—', o.accN ? o.accN + ' account' + (o.accN === 1 ? '' : 's') + ' · today' : 'Set up accounts', 'fdash', o.cashNeg.length ? ['bad', 'Below zero'] : null); }],
     ['prod', 'ops', 'Dry product made', function () { return kpi('Dry product made', o.prod ? mt(o.prod.prod) : '—', o.prod ? 'from ' + mt(o.prod.feed) + ' milled · ' + U.num(o.prod.feed ? o.prod.prod / o.prod.feed * 100 : 0, 1) + '% of milled' : 'No production data for ' + perLabel(), 'dash'); }],
     ['feed', 'ops', 'Wet plant feed (ore milled)', function () { return kpi('Wet plant feed', o.prod ? mt(o.prod.feed) : '—', o.prod ? 'ore milled' + (o.prod.runHrs ? ' · ' + U.num(o.prod.feed / o.prod.runHrs, 1) + ' t/h over ' + U.num(o.prod.runHrs, 0) + ' run h' : '') : 'No production data for ' + perLabel(), 'dash'); }],
@@ -6940,7 +7147,7 @@ function customiser() {
     builder(function (sp) { var id = 'c' + Date.now().toString(36); ui.cTiles[id] = sp; draft.show.push(id); U.toast('Added. Click "Save layout" to keep it.'); U.rerender(); }));
 }
 /* which widgets a role may see at all: hide those whose page the role cannot open */
-var NEEDS = { ord: 'sdocs', feed: 'dash', wet: 'dash', sales: 'sdocs', coll: 'receipts', ar: 'ar', ap: 'ap', cash: 'fdash', prod: 'dash', stock: 'grader', disp: 'exports', lab: 'labres', staff: 'attend', epwr: 'elec', ebill: 'elec', ekwh: 'elec', emd: 'elec', msvc: 'mech', mdown: 'mech', low: 'scdash', appr: 'review', chSales: 'sdocs', chStock: 'grader', age: 'ar', activity: 'audit' };
+var NEEDS = { profit: 'profit', ord: 'sdocs', feed: 'dash', wet: 'dash', sales: 'sdocs', coll: 'receipts', ar: 'ar', ap: 'ap', cash: 'fdash', prod: 'dash', stock: 'grader', disp: 'exports', lab: 'labres', staff: 'attend', epwr: 'elec', ebill: 'elec', ekwh: 'elec', emd: 'elec', msvc: 'mech', mdown: 'mech', low: 'scdash', appr: 'review', chSales: 'sdocs', chStock: 'grader', age: 'ar', activity: 'audit' };
 
 /* ---------- page ---------- */
 function render(v) {
