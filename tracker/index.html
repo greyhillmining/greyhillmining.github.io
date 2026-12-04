@@ -5793,12 +5793,14 @@ function renderEntry(v, standalone) {
   }
   /* component readings grid */
   var ar = areas(), area = ui.area && ar.indexOf(ui.area) >= 0 ? ui.area : (ar[0] || '');
+  if (!ar.length) add(v, K.card('Daily component readings', 'Each company reads its own machines. Add your components first (name, area, rated kW, voltage); the readings grid then lists them by area. You can also fill the Components sheet of the blank template.', quickAdd('')));
   if (ar.length) {
     var dIn = h('input', { type: 'date', value: ui.rdDay || K.today(), 'aria-label': 'Reading date', onchange: function () { ui.rdDay = dIn.value; U.rerender(); } });
     var cur = ((S.reads[dIn.value] || {}).r) || {}, eq = equipList().filter(function (e) { return (e.area || e.cat) === area; }), ins = {};
     var rows = eq.map(function (e) { var x = cur[e.id] || [], o = ins[e.id] = {}; var mk = function (j, lab) { var inp = h('input', { type: 'number', step: 'any', value: x[j] == null ? '' : x[j], 'aria-label': e.name + ' ' + lab }); o[j] = inp; return inp; };
       return [e.name, n2(e.kw), mk(0, 'V'), mk(1, 'I'), mk(4, 'PF'), mk(2, 'kW'), mk(3, 'kVA')]; });
     add(v, K.card('Daily component readings', 'Type V, I and PF; kW and kVA are worked out when left blank (V under 100 is read as kV).', h('div', { class: 'row' }, h('strong', { text: 'Area' }), K.select(ar.map(function (a) { return [a, a]; }), area, { 'aria-label': 'Area', onchange: function (e) { ui.area = e.target.value; U.rerender(); } }), dIn),
+      h('details', { style: 'margin:6px 0 10px' }, h('summary', { text: '+ Add a component to this list' }), quickAdd(area)),
       h('div', { class: 'el-grid' }, K.table(['Component', 'Rated kW', 'V', 'I (A)', 'PF', 'kW', 'kVA'], rows, [1], { empty: 'No components in this area.' })),
       h('div', { class: 'row' }, K.btn('Save readings', function () {
         var r = Object.assign({}, cur), n = 0;
@@ -5834,6 +5836,13 @@ function settingsCard() {
       var sections = se.read().map(function (a) { var old = c.sections.filter(function (x) { return x.name === a[0]; })[0] || {}; return { name: a[0], designed: a[1], perHour: a[2], target: a[3], shiftName: old.shiftName || a[0] }; });
       saveCfg({ utility: r.utility, billCcy: r.billCcy, supplyKva: r.transfo, tariff: Object.assign({}, t, { unit: r.unit, kva: r.kva, service: r.service, vat: p(r.vat), levies: levs }), fx: r.fx, sections: sections }, 'Electrical settings changed').then(function () { U.toast('Settings saved.'); U.rerender(); }).catch(K.fail);
     }, true, !can(3))));
+}
+/* quick add of one component (used under the readings grid); everything else can be filled later in Components */
+function quickAdd(area0) {
+  var f = K.form([{ k: 'name', label: 'Component', req: 1, ph: 'e.g. Ball mill motor' }, { k: 'area', label: 'Area (reading group)', req: 1, dl: areas(), def: area0 || '' }, { k: 'kw', label: 'Rated kW', t: 'num' }, { k: 'volt', label: 'Voltage', ph: '400' }, { k: 'phase', label: 'Phases', t: 'sel', opts: [['3', '3'], ['1', '1']] }, { k: 'cat', label: 'Category / section (optional)' }]);
+  return h('div', null, f.el, h('div', { class: 'row' }, K.btn('Add component', function () { var r = f.read(); if (!r) return; var id = norm(r.name) || ('C' + Date.now()); if (S.equip[id]) id += '_' + Date.now().toString(36);
+    if (!r.cat) r.cat = r.area; var c = cfg(); if (c.areas.indexOf(r.area) < 0) saveCfg({ areas: c.areas.concat([r.area]) });
+    db().doc('elec_equip/' + id).set(Object.assign({}, r, { at: U.nowIso() })).then(function () { G.audit('Component added', r.name); ui.area = r.area; U.toast('Added ' + r.name + ' to ' + r.area + '.'); U.rerender(); }).catch(K.fail); }, true, !can(2))));
 }
 function readFile(f) {
   if (!window.XLSX) { U.toast('The Excel reader is still loading.'); return; }
