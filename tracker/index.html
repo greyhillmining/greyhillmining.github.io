@@ -2372,13 +2372,14 @@ var GRP = {
   fin: ['b_powder', 'Cash in, cash out, all reconciled.'],
   hr: ['b_geo', 'The people behind the product.'],
   scm: ['h_pit', 'Spares, stores and trucks on the road.'],
+  eng: ['h_plant', 'Power, machines and the plant that runs on them.'],
   entry: ['b_portrait', 'Bring your site sheets in.'],
   review: ['h_flakes', 'Decisions waiting for you.'],
   admin: ['h_flakes', 'Set up the company, people and lists.']
 };
 /* One identity colour per menu heading, used in the menu, dashboard headings and page banners. */
-var COL = { home: '#29a9b2', sales: '#4cc38a', buy: '#f0b048', inv: '#5ea8f0', ops: '#f07c4a', lab: '#b993f0', scm: '#f07aa8', fin: '#a8d05a', hr: '#ef6f6f', entry: '#8fb0c8', review: '#f2d04f', admin: '#a3abad' };
-var ORDER = ['home', 'sales', 'buy', 'inv', 'ops', 'lab', 'scm', 'fin', 'hr', 'entry', 'review', 'admin'];
+var COL = { home: '#29a9b2', sales: '#4cc38a', buy: '#f0b048', inv: '#5ea8f0', ops: '#f07c4a', lab: '#b993f0', scm: '#f07aa8', fin: '#a8d05a', hr: '#ef6f6f', eng: '#7de0c4', entry: '#8fb0c8', review: '#f2d04f', admin: '#a3abad' };
+var ORDER = ['home', 'sales', 'buy', 'inv', 'ops', 'lab', 'scm', 'fin', 'hr', 'eng', 'entry', 'review', 'admin'];
 function sortGroups() { var ix = function (g) { var i = ORDER.indexOf(g.id); return i < 0 ? 50 : i; }; G.GROUPS.sort(function (a, b) { return ix(a) - ix(b); }); }
 var css = [
   '.side .gh[data-g]{color:var(--gc)}',
@@ -5083,6 +5084,563 @@ function renderManual(v) {
         h('button', { onclick: function () { ui.batch = null; U.rerender(); } }, 'Clear list'))) : null));
 }
 G.imports = { templates: T, download: download };
+})();
+
+</script>
+<script>
+/* Engineering › Electrical and Mechanical.
+ * Electrical keeps the whole plant electrical record: utility bills and meter readings, section energy
+ * (designed vs actual, shift running hours), the component register, daily V / I / kW / kVA / PF readings
+ * per component, a generator vs grid cost comparison and expansion headroom. Data comes from the plant
+ * electrical workbook (upload) or from manual entry, month after month. Nothing is tied to one company:
+ * sections, components, tariff and settings all come from the uploaded file or what the user types.
+ * Collections: elec_month/{YYYY-MM}, elec_read/{YYYY-MM-DD}, elec_equip/{key}, elec_config/main, mech_equip/{id}. */
+(function () {
+'use strict';
+var G = window.GHX, U = G.util, h = U.h, add = U.add, K = G.kit;
+G.registerGroup({ id: 'eng', label: 'Engineering' }, 'entry');
+var DEF = { admin: 3, director: 1, pm: 3, manager: 3, staff: 2 };
+G.registerTab({ id: 'elec', label: 'Electrical', group: 'eng', def: DEF }, renderElec);
+G.registerTab({ id: 'mech', label: 'Mechanical', group: 'eng', def: DEF }, renderMech);
+G.registerTab({ id: 'elecentry', label: 'Electrical data', group: 'entry', def: DEF }, function (v) { renderEntry(v, true); });
+
+var S = { months: {}, reads: {}, equip: {}, cfg: {}, mech: [] };
+G.onData('elec_month', function (d) { var o = {}; d.forEach(function (x) { o[x.id] = x; }); S.months = o; });
+G.onData('elec_read', function (d) { var o = {}; d.forEach(function (x) { o[x.id] = x; }); S.reads = o; });
+G.onData('elec_equip', function (d) { var o = {}; d.forEach(function (x) { o[x.id] = x; }); S.equip = o; });
+G.onData('elec_config', function (d) { var o = {}; d.forEach(function (x) { if (x.id === 'main') o = x; }); S.cfg = o; });
+G.onData('mech_equip', function (d) { S.mech = d; });
+var ui = { sub: 'over', m: '', area: '', day: '', q: '', cat: '', edit: null, mq: '', medit: null, pend: null, gen: null };
+
+function db() { return G.state().db; }
+function lvl() { return Math.max(G.level('elec'), G.level('elecentry')); }
+function can(n) { return lvl() >= (n || 2) && !!db(); }
+function n0(x) { return U.num(x, 0); }
+function n1(x) { return U.num(x, 1); }
+function n2(x) { return U.num(x, 2); }
+function pct(x) { return x === null || x === undefined || !isFinite(x) ? '—' : U.num(x * 100, 1) + '%'; }
+function N(x) { if (x === null || x === undefined || x === '') return null; var y = typeof x === 'number' ? x : parseFloat(String(x).replace(/,/g, '')); return isFinite(y) ? y : null; }
+function sum(a) { return a.reduce(function (s, x) { return s + (+x || 0); }, 0); }
+function avg(a) { a = a.filter(function (x) { return x !== null && x !== undefined && isFinite(x); }); return a.length ? sum(a) / a.length : null; }
+function norm(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+function title(s) { s = String(s || '').trim(); return s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s\-(\/&])([a-z])/g, function (m, a, b) { return a + b.toUpperCase(); }).replace(/\b(Kv|Kva|Kw|Ohl|Swgr|Pcc|Dt|Cvb|Fwp|Tsf|Pbm|Id|Dg|Vfd|Dol|Vcb|Acb|Lrs)\b/g, function (m) { return m.toUpperCase().replace('KV', 'kV').replace('KVA', 'kVA').replace('KW', 'kW'); }) : s; }
+function mName(m) { return m ? new Date(m + '-01T00:00:00Z').toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : ''; }
+function cfg() { var c = S.cfg || {}; return { tariff: c.tariff || {}, fx: c.fx || null, sections: c.sections || [], house: c.house || {}, gen: c.gen || {}, expansion: c.expansion || [], designKw: c.designKw || [], areas: c.areas || [] }; }
+function months() { return Object.keys(S.months).sort(); }
+function dataMonths() { return months().filter(function (m) { var x = S.months[m]; return x.bill || (x.shifts && x.shifts.length) || (x.sections && x.sections.length); }); }
+function curMonth() { var ms = dataMonths(); if (ui.m && (S.months[ui.m] || monthsWithReads().indexOf(ui.m) >= 0)) return ui.m; return ms.length ? ms[ms.length - 1] : (monthsWithReads().slice(-1)[0] || K.month()); }
+function monthsWithReads() { var o = {}; Object.keys(S.reads).forEach(function (d) { o[d.slice(0, 7)] = 1; }); return Object.keys(o).sort(); }
+function allMonths() { var o = {}; months().concat(monthsWithReads()).forEach(function (m) { o[m] = 1; }); return Object.keys(o).sort(); }
+function equipList() { return Object.keys(S.equip).map(function (k) { return Object.assign({ id: k }, S.equip[k]); }).sort(function (a, b) { return (a.sr || 9999) - (b.sr || 9999) || (a.name < b.name ? -1 : 1); }); }
+function areas() { var o = {}; cfg().areas.forEach(function (a) { o[a] = 1; }); equipList().forEach(function (e) { if (e.area) o[e.area] = 1; }); return Object.keys(o); }
+function tzsMoney(v, date) { if (v === null || v === undefined) return '—'; var s = G.money(v, 'TZS', date); return s && s !== '—' ? s : 'TZS ' + n0(v); }
+
+/* ---------- CSS ---------- */
+(function () {
+  var st = document.createElement('style');
+  st.textContent = '.el-nav{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 14px}.el-nav button{border-radius:999px;padding:6px 14px}.el-nav button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}' +
+    '.el-bars{display:grid;gap:8px}.el-bar{display:grid;grid-template-columns:minmax(120px,190px) 1fr auto;gap:10px;align-items:center;font-size:13px}.el-bar .tr{position:relative;height:14px;border-radius:4px;background:color-mix(in srgb,var(--fg) 10%,transparent);overflow:hidden}.el-bar .fl{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--accent)}.el-bar .fl.warn{background:#e0a33a}.el-bar .vv{font-variant-numeric:tabular-nums;white-space:nowrap}' +
+    '.el-cols{display:flex;align-items:flex-end;gap:3px;height:150px;padding:6px 0;border-bottom:1px solid var(--line)}.el-cols .c{flex:1;min-width:4px;background:var(--accent);border-radius:3px 3px 0 0;position:relative}.el-cols .c:hover{opacity:.75}.el-xl{display:flex;justify-content:space-between;font-size:11px;color:var(--muted,#888);margin-top:4px}' +
+    '.el-grid input{width:78px}.el-grid td{padding:3px 6px}.el-flag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;background:#e0a33a33;color:inherit}.el-ok{background:#4cc38a33}' +
+    '@media(max-width:640px){.el-bar{grid-template-columns:1fr auto}.el-bar .tr{grid-column:1/-1;order:3}}';
+  document.head.appendChild(st);
+})();
+
+/* ================= Workbook parser ================= */
+function sheetOf(wb, re) { for (var i = 0; i < wb.SheetNames.length; i++) if (re.test(wb.SheetNames[i].trim())) return wb.Sheets[wb.SheetNames[i]]; return null; }
+function getter(ws) {
+  return function (r, c) { var x = ws[XLSX.utils.encode_cell({ r: r, c: c })]; if (!x || x.t === 'e' || x.v === undefined || x.v === null || x.v === '') return null; return x.v; };
+}
+function dims(ws) { var r = XLSX.utils.decode_range(ws['!ref'] || 'A1:A1'); return { R: r.e.r, C: r.e.c }; }
+function txt(v) { return v === null || v === undefined ? '' : String(v).trim(); }
+function iso(v) {
+  if (v === null || v === undefined) return null;
+  if (typeof v === 'number' && v > 30000 && v < 80000) return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10);
+  if (v instanceof Date) return new Date(Date.UTC(v.getFullYear(), v.getMonth(), v.getDate())).toISOString().slice(0, 10);
+  var s = String(v), m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return m[0];
+  m = s.match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})$/); if (m) return m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2);
+  return null;
+}
+function cleanName(s) { s = txt(s).split('\n')[0]; s = s.replace(/\(.*$/, '').trim(); return s; }
+function meta(s) {
+  s = txt(s); var o = {}, g = function (re) { var m = s.match(re); return m ? m[1] : null; };
+  o.kw = N(g(/kW\s*:\s*([\d.]+)/i)); o.flc = N(g(/FLC\s*:\s*([\d.]+)/i)); o.volt = g(/VOLTAGE\s*:\s*([\d.\/]+\s*k?V)/i); o.rpm = g(/RPM\s*:\s*([\d.]+)/i); o.op = g(/OPT\s*:\s*([A-Z\/]+)/i);
+  return o;
+}
+function isElecBook(wb) { return !!(sheetOf(wb, /^DESIGNED LOADS/i) || readingSheets(wb).length || sheetOf(wb, /^TANESCO EMR$/i) || sheetOf(wb, /^EXPANSION LOADS$/i)); }
+function readingSheets(wb) {
+  return wb.SheetNames.filter(function (n) { var ws = wb.Sheets[n], g = getter(ws), D = dims(ws); for (var c = 1; c <= Math.min(D.C, 40); c++) if (/^RYB$/i.test(txt(g(3, c))) && /VOLT/i.test(txt(g(2, c)))) return true; return false; });
+}
+var BILL_ROWS = [[/^METER NO/, 'meterNo'], [/^IMH|^IMP/, 'reading'], [/^MD/, 'md'], [/^TOTAL CONSUMPTION/, 'kwh'], [/^UNIT RATE/, 'unitCharge'], [/^KVA RATE/, 'kvaCharge'], [/^SERVICE/, 'service'], [/^TOTAL$/, 'subtotal'],
+  [/^VAT/, 'vat'], [/^REA/, 'rea'], [/^EWURA/, 'ewura'], [/^PAYABLE.*TZ/, 'tzs'], [/^PAYABLE.*USD/, 'usd'], [/^PAYABLE.*INR/, 'inr'], [/^TOTAL RUNNING HOURS/, 'runHrs'], [/RUNNING DAYS/, 'runDays'],
+  [/^PRODUCTION/, 'prodT'], [/^COST PER UNIT IN TZ/, 'costKwhTzs'], [/^COST PER UNIT IN USD/, 'costKwhUsd'], [/^COST PER TON/, 'costTonUsd']];
+function parseBook(wb, file) {
+  var out = { months: {}, reads: {}, equip: {}, cfg: {}, notes: [], file: file || '' };
+  var M = function (m) { return out.months[m] || (out.months[m] = { month: m }); };
+  /* ---- utility bill (periods across columns) ---- */
+  var ws = sheetOf(wb, /^TANESCO EMR$|^(UTILITY|GRID|POWER) BILL/i), bills = [];
+  if (ws) {
+    var g = getter(ws), D = dims(ws), tariff = {};
+    for (var c = 2; c <= D.C; c++) {
+      var hd = txt(g(0, c)), mm = hd.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s*-\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/); if (!mm) continue;
+      var p = { label: hd.split(/\s/)[0], from: mm[3] + '-' + ('0' + mm[2]).slice(-2) + '-' + ('0' + mm[1]).slice(-2), to: mm[6] + '-' + ('0' + mm[5]).slice(-2) + '-' + ('0' + mm[4]).slice(-2) };
+      for (var r = 1; r < Math.min(D.R + 1, 25); r++) { var lab = txt(g(r, 1)).toUpperCase(); for (var j = 0; j < BILL_ROWS.length; j++) if (BILL_ROWS[j][0].test(lab)) { if (p[BILL_ROWS[j][1]] === undefined) p[BILL_ROWS[j][1]] = BILL_ROWS[j][1] === 'meterNo' ? txt(g(r, c)) : N(g(r, c)); break; } }
+      p.month = p.from.slice(0, 7); bills.push(p);
+    }
+    for (var r2 = 1; r2 < Math.min(D.R + 1, 25); r2++) { var l2 = txt(g(r2, 1)).toUpperCase(), v2 = N(g(r2, 2)); if (v2 === null) continue;
+      if (/^UNIT RATE/.test(l2)) tariff.unit = v2; else if (/^KVA RATE/.test(l2)) tariff.kva = v2; else if (/^SERVICE/.test(l2)) tariff.service = v2; else if (/^VAT/.test(l2)) tariff.vat = v2; else if (/^REA/.test(l2)) tariff.rea = v2; else if (/^EWURA/.test(l2)) tariff.ewura = v2; }
+    if (Object.keys(tariff).length) out.cfg.tariff = tariff;
+    var fxs = bills.filter(function (b) { return b.tzs && b.usd; }).map(function (b) { return b.tzs / b.usd; }); if (fxs.length) out.cfg.fx = Math.round(avg(fxs) * 100) / 100;
+    /* fill gaps (#REF!) from the summary sheet, matched by total kWh */
+    var dsh = sheetOf(wb, /^DASHBOARD$/i);
+    if (dsh) { var gd = getter(dsh), DD = dims(dsh), blocks = [], cur = null;
+      for (var rr = 0; rr <= DD.R; rr++) for (var cc = 0; cc <= Math.min(DD.C, 8); cc++) { var L = txt(gd(rr, cc)).toUpperCase(), V = N(gd(rr, cc + 1)); if (!L || V === null) continue;
+        if (/PLANT LOADS/.test(L)) { cur = {}; blocks.push(cur); } if (!cur) continue;
+        if (/TOTAL UNITS/.test(L)) cur.kwh = V; else if (/DEMAND/.test(L)) cur.md = V; else if (/CHARGES PER MONTH/.test(L)) cur.tzs = V; else if (/US DOL/.test(L)) cur.usd = V; else if (/RUNNING HOURS/.test(L)) cur.runHrs = V; else if (/DRY PRODUCTION/.test(L)) cur.prodT = V; else if (/WET PRODUCTION/.test(L)) cur.wetT = V; else if (/PLANT LOADS/.test(L)) cur.plantKwh = V; else if (/HOUSE LOADS/.test(L)) cur.houseKwh = V; }
+      blocks.forEach(function (b) { bills.forEach(function (p) { if (b.kwh && p.kwh && Math.abs(b.kwh - p.kwh) < 1) ['md', 'tzs', 'usd', 'runHrs', 'prodT', 'wetT', 'plantKwh', 'houseKwh'].forEach(function (k) { if ((p[k] === null || p[k] === undefined) && b[k] !== undefined) p[k] = b[k]; }); }); });
+    }
+    /* house / plant split block and meter tables */
+    var unitsRow = null;
+    for (var r3 = 20; r3 <= D.R; r3++) {
+      var a = txt(g(r3, 0)).toUpperCase();
+      if (/^UNITS CONSUMED/.test(a) && unitsRow === null && N(g(r3, 3)) !== null) unitsRow = r3;
+      if (/^HOUSE LOAD/.test(a) && unitsRow !== null && r3 - unitsRow < 4) { var hk = N(g(r3, 3)), tot = N(g(unitsRow, 3)); bills.forEach(function (p) { if (tot && p.kwh && Math.abs(tot - p.kwh) < 1) { p.houseKwh = hk; p.plantKwh = tot - hk; } }); }
+      if (/IMP H1 KWH/i.test(txt(g(r3, 1)))) {
+        for (var r4 = r3 + 1; r4 <= D.R; r4++) {
+          var d = iso(g(r4, 0)); if (d) { var mo = M(d.slice(0, 7)); (mo.meter = mo.meter || []).push({ d: d, reading: N(g(r4, 1)), md: N(g(r4, 3)), reading2: N(g(r4, 4)), md2: N(g(r4, 6)) }); }
+          var d2 = iso(g(r4, 9)); if (d2) { var mo2 = M(d2.slice(0, 7)); (mo2.house = mo2.house || []).push({ d: d2, v: N(g(r4, 10)), i: N(g(r4, 11)), kw: N(g(r4, 12)), kva: N(g(r4, 13)), reading: N(g(r4, 14)), kwh: N(g(r4, 15)), pf: N(g(r4, 16)) }); }
+          if (!d && !d2 && /UNITS|AVERAGE/i.test(txt(g(r4, 0)) + txt(g(r4, 9)))) break;
+        }
+      }
+    }
+    bills.forEach(function (p) { if (!p.kwh && !p.tzs) return; var mo = M(p.month); mo.bill = p; });
+  }
+  /* ---- section energy, shift hours, component register ---- */
+  var dl = sheetOf(wb, /^DESIGNED LOADS/i);
+  if (dl) {
+    var g2 = getter(dl), D2 = dims(dl), secs = [], house = null, shifts = [], perHour = [], secNames = [], dates = [];
+    for (var r = 1; r < 16; r++) {
+      var nm = txt(g2(r, 1)), sr = N(g2(r, 0)), a0 = txt(g2(r, 0)).toUpperCase();
+      if (/SUB-?TOTAL/.test(a0)) break;
+      if (nm && sr !== null) secs.push({ name: title(nm), designed: N(g2(r, 2)), target: N(g2(r, 3)), hrs: N(g2(r, 4)), kwh: N(g2(r, 5)), dgHrs: N(g2(r, 6)), dgKwh: N(g2(r, 7)) });
+    }
+    for (var rh = 1; rh < 20; rh++) if (/^HOUSE LOAD/i.test(txt(g2(rh, 0)))) { house = { designed: N(g2(rh, 2)), kwh: N(g2(rh, 5)) }; break; }
+    /* shift table: find the header row containing SHIFT */
+    var hr = -1, hc = -1; for (var r5 = 0; r5 < 8 && hr < 0; r5++) for (var c5 = 0; c5 <= D2.C; c5++) if (/^SHIFT$/i.test(txt(g2(r5, c5)))) { hr = r5; hc = c5; break; }
+    if (hr >= 0) {
+      var dc = hc - 1, tc = hc + 1, pairs = [], totC = -1;
+      for (var c6 = tc + 1; c6 <= D2.C; c6++) { var t6 = txt(g2(hr, c6)).toUpperCase(); if (/RUNNING HOURS/.test(t6)) { pairs.push([c6, c6 + 1]); secNames.push(title(txt(g2(hr, c6 + 1)).replace(/\s+/g, ' '))); c6++; } else if (/PLANT/.test(t6)) totC = c6; }
+      pairs.forEach(function (pp) { perHour.push(N(g2(hr + 1, pp[1]))); });
+      var lastD = null;
+      for (var r6 = hr + 1; r6 <= D2.R; r6++) {
+        var dd = iso(g2(r6, dc)), sh = txt(g2(r6, hc)).toUpperCase(); if (/^SUM|^AVERAGE/.test(txt(g2(r6, dc)).toUpperCase())) break;
+        if (dd) lastD = dd; if (!sh || !lastD) continue; dates.push(lastD);
+        var hs = pairs.map(function (pp) { return N(g2(r6, pp[0])); }), ks = pairs.map(function (pp) { return N(g2(r6, pp[1])); });
+        if (!hs.some(function (x) { return x; }) && !ks.some(function (x) { return x; })) continue;
+        shifts.push({ d: lastD, s: sh === 'NIGHT' ? 'Night' : sh === 'DAY' ? 'Day' : title(sh), t: N(g2(r6, tc)), h: hs, k: ks, tot: totC >= 0 ? N(g2(r6, totC)) : sum(ks) });
+      }
+    }
+    var cnt = {}; dates.forEach(function (d) { cnt[d.slice(0, 7)] = (cnt[d.slice(0, 7)] || 0) + 1; });
+    var dm = Object.keys(cnt).sort(function (a, b) { return cnt[b] - cnt[a]; })[0];
+    if (dm && (secs.length || shifts.length)) { var mo = M(dm); mo.sections = secs; mo.house_load = house; mo.shifts = shifts; mo.secNames = secNames; }
+    if (secs.length) out.cfg.sections = secs.map(function (s, i) { return { name: s.name, designed: s.designed, target: s.target, perHour: perHour[i] === undefined ? null : perHour[i], shiftName: secNames[i] || s.name }; });
+    if (house) out.cfg.house = { designed: house.designed };
+    /* register */
+    var rr0 = -1; for (var r7 = 0; r7 <= D2.R; r7++) if (/EQUIPMENT NAME/i.test(txt(g2(r7, 1)))) { rr0 = r7; break; }
+    if (rr0 >= 0) {
+      var r8 = rr0 + 1, dk = [];
+      for (; r8 <= D2.R; r8++) { var s8 = N(g2(r8, 0)), n8 = cleanName(g2(r8, 1)); if (s8 === null || !n8) break;
+        var key = norm(n8); if (out.equip[key]) key += '_' + s8;
+        out.equip[key] = { sr: s8, name: title(n8), kw: N(g2(r8, 2)), volt: txt(g2(r8, 3)).replace(/\n/g, ' '), amp: txt(g2(r8, 4)).replace(/\n/g, ' '), rpm: txt(g2(r8, 5)) === 'N/A' ? '' : txt(g2(r8, 5)), op: txt(g2(r8, 6)), cat: title(txt(g2(r8, 7))) }; }
+      for (; r8 <= D2.R; r8++) { var n9 = txt(g2(r8, 1)), k9 = N(g2(r8, 2)); if (/^SUM$/i.test(txt(g2(r8, 0)))) break; if (n9 && k9 !== null) dk.push({ name: title(n9), kw: k9 }); }
+      if (dk.length) out.cfg.designKw = dk;
+    }
+  }
+  /* ---- daily component readings (one sheet per area, 5 columns per component) ---- */
+  var ar = [];
+  readingSheets(wb).forEach(function (sn) {
+    var ws2 = wb.Sheets[sn], g3 = getter(ws2), D3 = dims(ws2), area = title(sn.trim()); ar.push(area);
+    for (var c7 = 1; c7 <= D3.C; c7++) {
+      if (!/^RYB$/i.test(txt(g3(3, c7))) || !/VOLT/i.test(txt(g3(2, c7)))) continue;
+      var raw = txt(g3(0, c7)), nm7 = cleanName(raw); if (!nm7) continue;
+      var mt = meta(raw), key7 = norm(nm7), hit = out.equip[key7];
+      if (!hit) { hit = out.equip[key7] = { name: title(nm7), kw: N(g3(1, c7 + 2)) || mt.kw, volt: mt.volt || '', amp: mt.flc !== null ? String(mt.flc) : '', rpm: mt.rpm || '', op: mt.op || '', cat: area, added: 'From readings sheet' }; }
+      hit.area = area; if (hit.kw === null || hit.kw === undefined) hit.kw = N(g3(1, c7 + 2));
+      for (var r9 = 4; r9 <= D3.R; r9++) {
+        var d9 = iso(g3(r9, 0)); if (!d9) { if (/AVERAGE/i.test(txt(g3(r9, 0)))) break; continue; }
+        var vals = [N(g3(r9, c7)), N(g3(r9, c7 + 1)), N(g3(r9, c7 + 2)), N(g3(r9, c7 + 3)), N(g3(r9, c7 + 4))];
+        if (!vals.some(function (x) { return x !== null; })) continue;
+        var rd = out.reads[d9] || (out.reads[d9] = { date: d9, r: {} }); rd.r[key7] = vals;
+      }
+    }
+  });
+  if (ar.length) out.cfg.areas = ar;
+  /* ---- generator vs grid ---- */
+  var gs = sheetOf(wb, /^GENERATOR/i);
+  if (gs) {
+    var g4 = getter(gs), D4 = dims(gs), gen = {};
+    for (var r10 = 0; r10 <= D4.R; r10++) {
+      var l10 = txt(g4(r10, 0)).toUpperCase(), v10 = N(g4(r10, 2));
+      if (r10 === 0) { var km = l10.match(/([\d,]+)\s*K\s*VA/); if (km) gen.kva = N(km[1]); }
+      if (/MILL/.test(l10) && v10 !== null && gen.millKw === undefined) gen.millKw = v10;
+      else if (/PLANT/.test(l10) && /400V/.test(l10) && v10 !== null) gen.plantKw = v10;
+      else if (/DEMAND LOAD/.test(l10)) { var tk = N(g4(r10 - 1, 2)); if (v10 && tk) gen.pf = Math.round(tk / v10 * 100) / 100; }
+      else if (/AVAILABLE DESIGN/.test(l10) && v10) gen.kva = v10;
+      else if (/FUEL CONSUMPTION PER HOUR/.test(l10)) gen.lPerKwh = v10;
+      else if (/FUEL COST PER HOUR/.test(l10)) gen.diesel = v10;
+      else if (/FUEL COST PER DAY/.test(l10)) gen.hrsDay = N(txt(g4(r10, 2)).replace(/[^\d.]/g, ''));
+      else if (/FUEL COST PER MONTH/.test(l10)) gen.days = N(txt(g4(r10, 2)).replace(/[^\d.]/g, ''));
+      else if (/QUIVALENT/.test(l10) && !gen.fx) { var a10 = N(g4(r10 - 1, 3)), b10 = N(g4(r10, 3)); if (a10 && b10) gen.fx = Math.round(a10 / b10 * 100) / 100; }
+      var full = txt(g4(r10, 0)); var tp = full.match(/\((\d[\d,]*)\s*TPD\s*([\d.]+)\s*%/i); if (tp) { gen.tpd = N(tp[1]); gen.rec = N(tp[2]); }
+    }
+    out.cfg.gen = gen;
+  }
+  /* ---- expansion headroom ---- */
+  var es = sheetOf(wb, /^EXPANSION/i);
+  if (es) {
+    var g5 = getter(es), D5 = dims(es), ex = [];
+    for (var r11 = 2; r11 <= D5.R; r11++) { var n11 = txt(g5(r11, 0)), rt = N(g5(r11, 2)); if (!n11 || rt === null) continue;
+      ex.push({ name: title(n11), unit: txt(g5(r11, 1)), rating: rt, kw: N(g5(r11, 3)), amps: N(g5(r11, 4)), kva: N(g5(r11, 5)), margin: 0.15 }); }
+    if (ex.length) out.cfg.expansion = ex;
+  }
+  out.summary = { bills: Object.keys(out.months).filter(function (m) { return out.months[m].bill; }), days: Object.keys(out.reads).length, equip: Object.keys(out.equip).length, shifts: sum(Object.keys(out.months).map(function (m) { return (out.months[m].shifts || []).length; })), areas: ar };
+  return out;
+}
+
+/* ================= Saving ================= */
+function powerDoc(b, file) { return { label: b.label || '', from: b.from || '', to: b.to || '', month: b.month, kwh: b.kwh, kva: b.md, meterKwh: b.reading, unitCharge: b.unitCharge, kvaCharge: b.kvaCharge, service: b.service, vat: b.vat, rea: b.rea, ewura: b.ewura, tzs: b.tzs, usd: b.usd, runHrs: b.runHrs, tariff: { unit: cfg().tariff.unit, kva: cfg().tariff.kva, service: cfg().tariff.service }, file: file || 'Electrical entry', at: U.nowIso() }; }
+function saveParsed(P) {
+  var D = db(), now = U.nowIso(), by = G.state().id, jobs = [];
+  var c0 = Object.assign({}, S.cfg || {}); delete c0.id;
+  Object.keys(P.cfg).forEach(function (k) { c0[k] = P.cfg[k]; });
+  if (P.cfg.areas && S.cfg && S.cfg.areas) c0.areas = S.cfg.areas.concat(P.cfg.areas).filter(function (x, i, a) { return a.indexOf(x) === i; });
+  c0.at = now; c0.by = by;
+  jobs.push(function () { return D.doc('elec_config/main').set(c0); });
+  Object.keys(P.months).forEach(function (m) {
+    var cur = Object.assign({}, S.months[m] || {}); delete cur.id;
+    var nx = Object.assign(cur, P.months[m], { month: m, file: P.file, at: now, by: by });
+    if (cur.meter && P.months[m].meter) nx.meter = mergeBy(cur.meter, P.months[m].meter);
+    if (cur.house && P.months[m].house) nx.house = mergeBy(cur.house, P.months[m].house);
+    jobs.push(function () { return D.doc('elec_month/' + m).set(nx); });
+    if (nx.bill && nx.bill.tzs) jobs.push(function () { return D.doc('power/' + m).set(powerDoc(nx.bill, P.file)); });
+  });
+  Object.keys(P.reads).forEach(function (d) {
+    var cur = S.reads[d] ? Object.assign({}, S.reads[d].r || {}) : {}; Object.keys(P.reads[d].r).forEach(function (k) { cur[k] = P.reads[d].r[k]; });
+    jobs.push(function () { return D.doc('elec_read/' + d).set({ date: d, r: cur, at: now, by: by }); });
+  });
+  Object.keys(P.equip).forEach(function (k) { var e = Object.assign({}, S.equip[k] || {}, P.equip[k], { at: now }); delete e.id; jobs.push(function () { return D.doc('elec_equip/' + k).set(e); }); });
+  var done = 0, total = jobs.length, i = 0;
+  function next() { if (i >= jobs.length) return Promise.resolve(); var batch = jobs.slice(i, i + 12); i += 12; return Promise.all(batch.map(function (f) { return f().then(function () { done++; }); })).then(next); }
+  return next().then(function () { G.audit('Electrical data loaded', P.file || 'Upload', P.summary.days + ' days of readings, ' + P.summary.equip + ' components, bills ' + P.summary.bills.join(', ')); return total; });
+}
+function mergeBy(a, b) { var o = {}; (a || []).concat(b || []).forEach(function (x) { o[x.d] = x; }); return Object.keys(o).sort().map(function (k) { return o[k]; }); }
+function saveMonth(m, patch, what) {
+  var cur = Object.assign({ month: m }, S.months[m] || {}); delete cur.id;
+  Object.assign(cur, patch, { at: U.nowIso(), by: G.state().id });
+  return db().doc('elec_month/' + m).set(cur).then(function () { if (what) G.audit(what, mName(m)); return cur; });
+}
+function saveCfg(patch, what) { var c = Object.assign({}, S.cfg || {}); delete c.id; Object.assign(c, patch, { at: U.nowIso() }); S.cfg = Object.assign({ id: 'main' }, c); return db().doc('elec_config/main').set(c).then(function () { if (what) G.audit(what, 'Electrical settings'); }); }
+
+/* ================= derived figures ================= */
+function monthFig(m) {
+  var x = S.months[m] || {}, b = x.bill || {}, sh = x.shifts || [], secs = x.sections || [];
+  var kwh = b.kwh != null ? b.kwh : (secs.length ? sum(secs.map(function (s) { return s.kwh; })) + ((x.house_load || {}).kwh || 0) : null);
+  var tzs = b.tzs != null ? b.tzs : null, prod = b.prodT != null ? b.prodT : null, hrs = b.runHrs != null ? b.runHrs : null;
+  var usd = b.usd != null ? b.usd : (tzs != null ? G.convert(tzs, 'TZS', 'USD', b.to || m + '-28') : null);
+  var days = {}; sh.forEach(function (s) { days[s.d] = (days[s.d] || 0) + (s.tot || 0); });
+  return { m: m, bill: b, kwh: kwh, md: b.md, tzs: tzs, usd: usd, prod: prod, hrs: hrs, house: b.houseKwh != null ? b.houseKwh : (x.house_load || {}).kwh, plant: b.plantKwh,
+    perKwh: tzs && kwh ? tzs / kwh : null, kwhPerT: kwh && prod ? kwh / prod : null, usdPerT: usd && prod ? usd / prod : null, days: days, secs: secs, shifts: sh };
+}
+function readsIn(m) { return Object.keys(S.reads).filter(function (d) { return d.slice(0, 7) === m; }).sort(); }
+function equipStats(m) {
+  var ds = readsIn(m), o = {};
+  ds.forEach(function (d) { var r = S.reads[d].r || {}; Object.keys(r).forEach(function (k) { var v = r[k] || [], s = o[k] || (o[k] = { n: 0, v: [], i: [], kw: [], kva: [], pf: [] }); s.n++; s.v.push(v[0]); s.i.push(v[1]); s.kw.push(v[2]); s.kva.push(v[3]); s.pf.push(v[4]); }); });
+  Object.keys(o).forEach(function (k) { var s = o[k]; s.av = avg(s.v); s.ai = avg(s.i); s.akw = avg(s.kw); s.akva = avg(s.kva); s.apf = avg(s.pf); var e = S.equip[k]; s.load = e && e.kw && s.akw != null ? s.akw / e.kw : null; });
+  return o;
+}
+/* kVA and kW from V, I, PF. Voltage under 100 is taken as kV (HV feeders), otherwise volts. */
+function calcPower(v, i, pf) { if (v == null || i == null) return [null, null]; var kv = v < 100 ? v : v / 1000, kva = Math.sqrt(3) * kv * i; return [pf != null ? kva * pf : null, kva]; }
+function billCalc(b) {
+  var t = cfg().tariff, o = Object.assign({}, b);
+  if (o.kwh == null || o.md == null) return o;
+  o.unitCharge = o.kwh * (t.unit || 0); o.kvaCharge = o.md * (t.kva || 0); o.service = t.service || 0;
+  o.subtotal = o.unitCharge + o.kvaCharge + o.service; o.vat = o.subtotal * (t.vat || 0); o.rea = o.subtotal * (t.rea || 0); o.ewura = o.subtotal * (t.ewura || 0);
+  o.tzs = Math.round((o.subtotal + o.vat + o.rea + o.ewura) * 100) / 100;
+  var fx = cfg().fx; o.usd = fx ? Math.round(o.tzs / fx * 100) / 100 : G.convert(o.tzs, 'TZS', 'USD', o.to || null);
+  if (o.runHrs) o.runDays = o.runHrs / 24;
+  if (o.kwh) { o.costKwhTzs = o.tzs / o.kwh; if (o.usd) o.costKwhUsd = o.usd / o.kwh; }
+  if (o.prodT && o.usd) o.costTonUsd = o.usd / o.prodT;
+  return o;
+}
+
+/* ================= UI helpers ================= */
+function bars(rows, opts) {
+  opts = opts || {}; var mx = Math.max.apply(null, rows.map(function (r) { return Math.max(r.v || 0, r.cap || 0); }).concat([1]));
+  return h('div', { class: 'el-bars' }, rows.map(function (r) {
+    var w = Math.max(0, Math.min(100, (r.v || 0) / (r.cap || mx) * 100));
+    return h('div', { class: 'el-bar', title: r.tip || '' }, h('span', { text: r.l }), h('span', { class: 'tr' }, h('span', { class: 'fl' + (r.warn ? ' warn' : ''), style: 'width:' + w.toFixed(1) + '%' })), h('span', { class: 'vv', text: r.t }));
+  }));
+}
+function cols(rows) {
+  if (!rows.length) return h('p', { class: 'note', text: 'No daily figures for this month yet.' });
+  var mx = Math.max.apply(null, rows.map(function (r) { return r.v || 0; }).concat([1]));
+  return h('div', null, h('div', { class: 'el-cols', role: 'img', 'aria-label': 'Daily energy' }, rows.map(function (r) { return h('div', { class: 'c', style: 'height:' + ((r.v || 0) / mx * 100).toFixed(1) + '%', title: r.l + ': ' + n0(r.v) + ' kWh' }); })),
+    h('div', { class: 'el-xl' }, h('span', { text: rows[0].l }), h('span', { text: 'max ' + n0(mx) + ' kWh/day' }), h('span', { text: rows[rows.length - 1].l })));
+}
+function monthPick(onch, list) {
+  var ms = (list || allMonths()).slice(); var cm = curMonth(); if (ms.indexOf(cm) < 0) ms.push(cm); ms.sort().reverse();
+  return K.select(ms.map(function (m) { return [m, mName(m)]; }), cm, { 'aria-label': 'Month', onchange: function (e) { ui.m = e.target.value; (onch || U.rerender)(); } });
+}
+function nav() {
+  var items = [['over', 'Overview'], ['bill', 'Bills & meter'], ['sec', 'Sections & hours'], ['comp', 'Components'], ['read', 'Daily readings'], ['gen', 'Generator vs grid'], ['exp', 'Expansion'], ['entry', 'Enter data']];
+  return h('div', { class: 'el-nav', role: 'group', 'aria-label': 'Electrical sections' }, items.map(function (it) { return h('button', { type: 'button', 'aria-pressed': ui.sub === it[0] ? 'true' : 'false', onclick: function () { ui.sub = it[0]; U.rerender(); } }, it[1]); }));
+}
+function empty(v) {
+  add(v, K.card('No electrical data yet', 'Upload the plant electrical workbook (bills, designed loads, component readings) or type the figures for a month.', h('div', { class: 'row' }, K.btn('Enter or upload data', function () { ui.sub = 'entry'; U.rerender(); }, true))));
+}
+
+/* ================= Electrical tab ================= */
+function renderElec(v) {
+  U.offlineNote(v);
+  add(v, h('div', { class: 'sec' }, U.secHead('Electrical', 'Plant electrical usage: utility bills and meters, section energy, every component with its daily readings, generator comparison and expansion headroom.'), nav()));
+  var has = allMonths().length || equipList().length;
+  if (!has && ui.sub !== 'entry' && ui.sub !== 'gen' && ui.sub !== 'exp' && ui.sub !== 'comp') { empty(v); return; }
+  ({ over: vOver, bill: vBill, sec: vSec, comp: vComp, read: vRead, gen: vGen, exp: vExp, entry: function (x) { renderEntry(x, false); } })[ui.sub](v);
+}
+function vOver(v) {
+  var m = curMonth(), f = monthFig(m), st = equipStats(m), d0 = f.bill.to || m + '-28';
+  add(v, h('div', { class: 'row', style: 'margin:0 0 10px' }, h('strong', { text: 'Month' }), monthPick()));
+  add(v, h('div', { class: 'tiles' },
+    U.tile('Energy used', f.kwh != null ? n0(f.kwh) + ' kWh' : '—', f.plant != null ? 'Plant ' + n0(f.plant) + ' · house ' + n0(f.house) : (f.bill.label ? 'Bill ' + f.bill.label : '')),
+    U.tile('Maximum demand', f.md != null ? n0(f.md) + ' kVA' : '—', f.bill.meterNo ? 'Meter ' + f.bill.meterNo : ''),
+    U.tile('Electricity bill', f.tzs != null ? tzsMoney(f.tzs, d0) : '—', f.usd != null ? 'USD ' + n0(f.usd) : ''),
+    U.tile('Cost per kWh', f.perKwh != null ? 'TZS ' + n2(f.perKwh) : '—', f.usd && f.kwh ? 'USD ' + U.num(f.usd / f.kwh, 4) : ''),
+    U.tile('Running hours', f.hrs != null ? n1(f.hrs) + ' h' : '—', f.hrs != null ? n1(f.hrs / 24) + ' running days' : ''),
+    U.tile('Production', f.prod != null ? n1(f.prod) + ' t' : '—', f.kwhPerT != null ? n0(f.kwhPerT) + ' kWh per tonne' : ''),
+    U.tile('Power cost per tonne', f.usdPerT != null ? 'USD ' + n2(f.usdPerT) : '—', '')));
+  if (f.secs.length) add(v, K.card('Section energy · designed vs actual', 'Bar = actual kWh against the designed monthly kWh for the section.', bars(f.secs.map(function (s) { var u = s.designed ? s.kwh / s.designed : null; return { l: s.name, v: s.kwh, cap: s.designed || null, t: n0(s.kwh) + ' kWh · ' + pct(u), warn: u !== null && u < 0.3, tip: 'Designed ' + n0(s.designed) + ' kWh · ' + n1(s.hrs) + ' h run' }; }))));
+  var dk = Object.keys(f.days).sort(); if (dk.length) add(v, K.card('Plant energy per day', 'From the shift running hours (day + night).', cols(dk.map(function (d) { return { l: d.slice(8) + ' ' + mName(m).slice(0, 3), v: f.days[d] }; }))));
+  var top = Object.keys(st).map(function (k) { return { k: k, s: st[k], e: S.equip[k] || { name: k } }; }).filter(function (x) { return x.s.load != null; }).sort(function (a, b) { return b.s.load - a.s.load; }).slice(0, 12);
+  if (top.length) add(v, K.card('Most loaded components', 'Average kW from the daily readings against the rated kW.', bars(top.map(function (x) { return { l: x.e.name, v: x.s.load, cap: Math.max(1, top[0].s.load), t: pct(x.s.load) + ' · ' + n1(x.s.akw) + ' of ' + n1(x.e.kw) + ' kW', warn: x.s.load > 0.9 }; }))));
+  var lowpf = Object.keys(st).map(function (k) { return { e: S.equip[k] || { name: k }, s: st[k] }; }).filter(function (x) { return x.s.apf != null && x.s.apf < 0.85 && x.s.akw > 0; }).sort(function (a, b) { return b.s.akw - a.s.akw; });
+  if (lowpf.length) add(v, K.card('Low power factor (under 0.85) · ' + lowpf.length + ' components', 'They draw more current than the work needs. Check capacitors or motor sizing. Largest loads first' + (lowpf.length > 10 ? '; the full list is in Daily readings.' : '.'), K.table(['Component', 'Area', 'Avg PF', 'Avg kW'], lowpf.slice(0, 10).map(function (x) { return [x.e.name, x.e.area || '', n2(x.s.apf), n1(x.s.akw)]; }), [2, 3])));
+  var ms = dataMonths(); if (ms.length) add(v, K.card('Month by month', null, K.table(['Month', 'kWh', 'MD kVA', 'Bill (TZS)', 'USD', 'Hours', 'Production t', 'kWh / t', 'USD / t'], ms.slice().reverse().map(function (x) { var q = monthFig(x); return [mName(x) + (q.bill.label ? ' (' + q.bill.label + ')' : ''), n0(q.kwh), n0(q.md), n0(q.tzs), n0(q.usd), n1(q.hrs), n1(q.prod), n0(q.kwhPerT), n2(q.usdPerT)]; }), [1, 2, 3, 4, 5, 6, 7, 8])));
+}
+var BILL_VIEW = [['Billing period', 'label'], ['From', 'from'], ['To', 'to'], ['Meter no.', 'meterNo'], ['Meter reading (kWh)', 'reading', 0], ['Maximum demand (kVA)', 'md', 0], ['Units consumed (kWh)', 'kwh', 0], ['Plant load (kWh)', 'plantKwh', 0], ['House load (kWh)', 'houseKwh', 0],
+  ['Energy charge', 'unitCharge', 0], ['Demand (kVA) charge', 'kvaCharge', 0], ['Service charge', 'service', 0], ['Total before levies', 'subtotal', 0], ['VAT', 'vat', 0], ['REA levy', 'rea', 0], ['EWURA levy', 'ewura', 0], ['Payable (TZS)', 'tzs', 0], ['Payable (USD)', 'usd', 2], ['Payable (INR)', 'inr', 0],
+  ['Running hours', 'runHrs', 2], ['Running days', 'runDays', 1], ['Production (t)', 'prodT', 2], ['Cost per kWh (TZS)', 'costKwhTzs', 2], ['Cost per kWh (USD)', 'costKwhUsd', 4], ['Power cost per tonne (USD)', 'costTonUsd', 2]];
+function vBill(v) {
+  var ms = months().filter(function (m) { return S.months[m].bill; });
+  var t = cfg().tariff;
+  add(v, K.card('Utility bills', 'One column per billing period. Gaps mean the figure was not in the file or not entered.',
+    ms.length ? K.table(['Item'].concat(ms.map(function (m) { return S.months[m].bill.label || mName(m); })), BILL_VIEW.map(function (r) { return [r[0]].concat(ms.map(function (m) { var x = S.months[m].bill[r[1]]; return r[2] === undefined ? (x || '') : (x == null ? '—' : U.num(x, r[2])); })); }), ms.map(function (x, i) { return i + 1; })) : h('p', { class: 'note', text: 'No bills yet. Add one under Enter data.' }),
+    h('p', { class: 'note', text: 'Tariff in use: energy ' + (t.unit != null ? n2(t.unit) + ' TZS/kWh' : 'not set') + ' · demand ' + (t.kva != null ? n0(t.kva) + ' TZS/kVA' : 'not set') + ' · service ' + (t.service != null ? n0(t.service) : 'not set') + ' · VAT ' + pct(t.vat) + ' · REA ' + pct(t.rea) + ' · EWURA ' + pct(t.ewura) }),
+    h('div', { class: 'row' }, K.btn('Download (Excel)', function () { K.xlsx('Electrical-bills.xlsx', { Bills: BILL_VIEW.map(function (r) { var o = { Item: r[0] }; ms.forEach(function (m) { o[S.months[m].bill.label || m] = S.months[m].bill[r[1]]; }); return o; }) }); }))));
+  var m = curMonth(), x = S.months[m] || {};
+  var meter = (x.meter || []).slice().sort(function (a, b) { return a.d < b.d ? -1 : 1; });
+  add(v, K.card('Main meter readings', null, h('div', { class: 'row' }, monthPick()),
+    K.table(['Date', 'Import kWh reading', 'Units since last', 'MD kVA', 'Check meter kWh', 'Check MD kVA'], meter.map(function (r, i) { var prev = i ? meter[i - 1].reading : null; return [r.d, n0(r.reading), prev != null && r.reading != null ? n0(r.reading - prev) : '', n0(r.md), n0(r.reading2), n0(r.md2)]; }), [1, 2, 3, 4, 5], { empty: 'No meter readings for ' + mName(m) + '.' })));
+  var hs = (x.house || []).slice().sort(function (a, b) { return a.d < b.d ? -1 : 1; });
+  add(v, K.card('House load meter', null, K.table(['Date', 'V', 'I (A)', 'kW', 'kVA', 'kWh reading', 'kWh used', 'PF'], hs.map(function (r) { return [r.d, n1(r.v), n1(r.i), n2(r.kw), n2(r.kva), n0(r.reading), n0(r.kwh), n2(r.pf)]; }), [1, 2, 3, 4, 5, 6, 7], { empty: 'No house load readings for ' + mName(m) + '.' })));
+}
+function vSec(v) {
+  var m = curMonth(), x = S.months[m] || {}, secs = x.sections || [], sh = (x.shifts || []).slice().sort(function (a, b) { return a.d === b.d ? (a.s < b.s ? -1 : 1) : a.d < b.d ? -1 : 1; });
+  var names = x.secNames && x.secNames.length ? x.secNames : cfg().sections.map(function (s) { return s.shiftName || s.name; });
+  add(v, h('div', { class: 'row', style: 'margin:0 0 10px' }, h('strong', { text: 'Month' }), monthPick()));
+  add(v, K.card('Section energy', 'Designed monthly energy against what each section used. Utilisation = running hours ÷ target hours.',
+    K.table(['Section', 'Designed kWh', 'Target h', 'Grid run h', 'Grid kWh', 'Utilisation', 'Generator run h', 'Generator kWh'], secs.map(function (s) { return [s.name, n0(s.designed), n0(s.target), n2(s.hrs), n0(s.kwh), pct(s.target ? s.hrs / s.target : null), n0(s.dgHrs), n0(s.dgKwh)]; }).concat(secs.length ? [{ cls: 'tot', cells: ['Total', n0(sum(secs.map(function (s) { return s.designed; }))), '', n2(sum(secs.map(function (s) { return s.hrs; }))), n0(sum(secs.map(function (s) { return s.kwh; }))), '', n0(sum(secs.map(function (s) { return s.dgHrs; }))), n0(sum(secs.map(function (s) { return s.dgKwh; })))] }] : []).concat(x.house_load ? [['House load', n0(x.house_load.designed), '', '', n0(x.house_load.kwh), '', '', '']] : []), [1, 2, 3, 4, 5, 6, 7], { empty: 'No section figures for ' + mName(m) + '.' })));
+  var head = ['Date', 'Shift', 'Target h']; names.forEach(function (n) { head.push(n + ' h', n + ' kWh'); }); head.push('Plant kWh');
+  var numsIx = []; for (var i = 2; i < head.length; i++) numsIx.push(i);
+  add(v, K.card('Shift running hours (' + sh.length + ' shifts)', 'kWh = running hours × the section\'s load per running hour.',
+    K.table(head, sh.map(function (s) { var r = [s.d, s.s, n0(s.t)]; names.forEach(function (n, j) { r.push(n2((s.h || [])[j]), n0((s.k || [])[j])); }); r.push(n0(s.tot)); return r; }).concat(sh.length ? [{ cls: 'tot', cells: (function () { var r = ['Total', '', n0(sum(sh.map(function (s) { return s.t; })))]; names.forEach(function (n, j) { r.push(n2(sum(sh.map(function (s) { return (s.h || [])[j]; }))), n0(sum(sh.map(function (s) { return (s.k || [])[j]; })))); }); r.push(n0(sum(sh.map(function (s) { return s.tot; })))); return r; })() }] : []), numsIx, { empty: 'No shift hours for ' + mName(m) + '. Add them under Enter data.' }),
+    sh.length ? h('div', { class: 'row' }, K.btn('Download (Excel)', function () { K.xlsx('Shift-hours-' + m + '.xlsx', { Shifts: sh.map(function (s) { var o = { Date: s.d, Shift: s.s, 'Target h': s.t }; names.forEach(function (n, j) { o[n + ' h'] = (s.h || [])[j]; o[n + ' kWh'] = (s.k || [])[j]; }); o['Plant kWh'] = s.tot; return o; }) }); })) : null));
+}
+function vComp(v) {
+  var all = equipList(), st = equipStats(curMonth()), q = norm(ui.q), cats = {}; all.forEach(function (e) { if (e.cat) cats[e.cat] = 1; });
+  var list = all.filter(function (e) { return (!q || norm(e.name + e.cat + e.area).indexOf(q) >= 0) && (!ui.cat || e.cat === ui.cat || e.area === ui.cat); });
+  var totKw = sum(all.map(function (e) { return /TRANSFORMER|INCOMER|SWGR|SWITCHGEAR/i.test(e.name) ? 0 : e.kw; }));
+  add(v, h('div', { class: 'tiles' }, U.tile('Components', String(all.length), Object.keys(cats).length + ' categories'), U.tile('Connected motor load', n1(totKw) + ' kW', 'Excludes transformers, incomers and switchgear'), U.tile('Read this month', String(Object.keys(st).length), mName(curMonth()))));
+  if (ui.edit) add(v, compForm(ui.edit));
+  var catOpts = [['', 'All categories and areas']].concat(Object.keys(cats).sort().concat(areas()).filter(function (x, i, a) { return a.indexOf(x) === i; }).map(function (c) { return [c, c]; }));
+  add(v, K.card('Component register (' + list.length + ')', 'Every electrical component with its rating. Average load and power factor come from this month\'s daily readings.',
+    h('div', { class: 'row' }, h('input', { type: 'search', placeholder: 'Search name, category or area', value: ui.q, 'aria-label': 'Search components', oninput: function (e) { ui.q = e.target.value; clearTimeout(ui.t); ui.t = setTimeout(U.rerender, 250); } }),
+      K.select(catOpts, ui.cat, { 'aria-label': 'Category', onchange: function (e) { ui.cat = e.target.value; U.rerender(); } }), monthPick(),
+      can(2) ? K.btn('+ Add component', function () { ui.edit = { _new: true }; U.rerender(); }, true) : null,
+      K.btn('Download (Excel)', function () { K.xlsx('Electrical-components.xlsx', { Components: all.map(function (e) { var s = st[e.id] || {}; return { 'Sr': e.sr || '', Component: e.name, Category: e.cat || '', 'Reading area': e.area || '', 'Rated kW': e.kw, Voltage: e.volt || '', 'Current (A)': e.amp || '', RPM: e.rpm || '', Starter: e.op || '', 'Avg kW': s.akw, 'Avg PF': s.apf, 'Load %': s.load != null ? Math.round(s.load * 1000) / 10 : '', Note: e.note || '' }; }) }); })),
+    K.table(['Sr', 'Component', 'Category', 'Area', 'kW', 'Voltage', 'Current', 'RPM', 'Starter', 'Avg kW', 'PF', 'Load', ''], list.map(function (e) {
+      var s = st[e.id] || {};
+      return [e.sr || '', e.name, e.cat || '', e.area || '', n2(e.kw), e.volt || '', e.amp || '', e.rpm || '', e.op || '', s.akw != null ? n1(s.akw) : '', s.apf != null ? n2(s.apf) : '', s.load != null ? h('span', { class: 'el-flag' + (s.load <= 0.9 ? ' el-ok' : ''), text: pct(s.load) }) : '',
+        can(2) ? h('button', { class: 'linkbtn', onclick: function () { ui.edit = e; U.rerender(); window.scrollTo(0, 0); } }, 'Edit') : ''];
+    }), [4, 9, 10], { empty: 'No components yet. Upload the electrical workbook or add them one by one.' })));
+  var dk = cfg().designKw; if (dk.length) add(v, K.card('Designed load by section', 'From the designed-loads sheet.', K.table(['Section', 'kW / kVA'], dk.map(function (x) { return [x.name, n2(x.kw)]; }).concat([{ cls: 'tot', cells: ['Total', n2(sum(dk.map(function (x) { return x.kw; })))] }]), [1])));
+}
+function compForm(e) {
+  var catL = {}; equipList().forEach(function (x) { if (x.cat) catL[x.cat] = 1; });
+  var f = K.form([{ k: 'name', label: 'Component', req: 1 }, { k: 'cat', label: 'Category / section', dl: Object.keys(catL) }, { k: 'area', label: 'Reading area', dl: areas() }, { k: 'kw', label: 'Rated kW (or kVA)', t: 'num' }, { k: 'volt', label: 'Voltage', ph: '380 or 6600 or 33/6.6kV' },
+    { k: 'amp', label: 'Full-load current (A)' }, { k: 'rpm', label: 'RPM' }, { k: 'op', label: 'Starter / switching', dl: ['DOL', 'VFD', 'Star-delta', 'Soft starter', 'VCB', 'ACB', 'MCCB'] }, { k: 'sr', label: 'Sr. no.', t: 'num' }, { k: 'note', label: 'Note' }], e._new ? {} : e);
+  return K.card(e._new ? 'New component' : 'Edit ' + e.name, null, f.el, h('div', { class: 'row' },
+    K.btn('Save', function () { var r = f.read(); if (!r) return; var id = e._new ? norm(r.name) || ('C' + Date.now()) : e.id; if (e._new && S.equip[id]) id += '_' + Date.now().toString(36);
+      var doc = Object.assign({}, e._new ? {} : S.equip[e.id], r, { at: U.nowIso() }); delete doc.id; delete doc._new;
+      db().doc('elec_equip/' + id).set(doc).then(function () { G.audit(e._new ? 'Component added' : 'Component changed', r.name); U.toast('Saved ' + r.name + '.'); ui.edit = null; U.rerender(); }).catch(K.fail); }, true, !can(2)),
+    K.btn('Cancel', function () { ui.edit = null; U.rerender(); }),
+    !e._new && lvl() >= 3 ? K.btn('Remove', function () { db().doc('elec_equip/' + e.id).delete().then(function () { G.audit('Component removed', e.name); ui.edit = null; U.toast('Removed.'); }).catch(K.fail); }) : null));
+}
+function vRead(v) {
+  var m = curMonth(), ar = areas(), area = ui.area && ar.indexOf(ui.area) >= 0 ? ui.area : (ar[0] || ''), ds = readsIn(m), st = equipStats(m);
+  var eq = equipList().filter(function (e) { return (e.area || e.cat) === area; });
+  add(v, h('div', { class: 'row', style: 'margin:0 0 10px' }, h('strong', { text: 'Area' }), K.select(ar.map(function (a) { return [a, a]; }), area, { 'aria-label': 'Area', onchange: function (e) { ui.area = e.target.value; U.rerender(); } }), h('strong', { text: 'Month' }), monthPick(null, monthsWithReads().length ? monthsWithReads() : null),
+    K.select([['', 'Month average']].concat(ds.map(function (d) { return [d, d]; })), ui.day && ds.indexOf(ui.day) >= 0 ? ui.day : '', { 'aria-label': 'Day', onchange: function (e) { ui.day = e.target.value; U.rerender(); } })));
+  if (!ar.length) { add(v, h('p', { class: 'note', text: 'No reading areas yet. Upload the workbook, or give components a reading area in Components.' })); return; }
+  var day = ui.day && ds.indexOf(ui.day) >= 0 ? ui.day : '';
+  if (day) {
+    var r = (S.reads[day] || {}).r || {};
+    add(v, K.card(area + ' · ' + day, null, K.table(['Component', 'Rated kW', 'V', 'I (A)', 'kW', 'kVA', 'PF', 'Load'], eq.map(function (e) { var x = r[e.id] || []; return [e.name, n2(e.kw), n2(x[0]), n2(x[1]), n2(x[2]), n2(x[3]), n2(x[4]), e.kw && x[2] != null ? pct(x[2] / e.kw) : '']; }), [1, 2, 3, 4, 5, 6, 7])));
+  } else {
+    add(v, K.card(area + ' · ' + mName(m) + ' average (' + ds.length + ' days read)', 'Average of the days with a reading. Load = average kW ÷ rated kW.',
+      K.table(['Component', 'Rated kW', 'Days', 'Avg V', 'Avg I (A)', 'Avg kW', 'Avg kVA', 'Avg PF', 'Load'], eq.map(function (e) { var s = st[e.id] || {}; return [e.name, n2(e.kw), s.n || 0, n2(s.av), n2(s.ai), n2(s.akw), n2(s.akva), n2(s.apf), s.load != null ? h('span', { class: 'el-flag' + (s.load <= 0.9 ? ' el-ok' : ''), text: pct(s.load) }) : '']; }).concat([{ cls: 'tot', cells: ['Area total', n2(sum(eq.map(function (e) { return e.kw; }))), '', '', '', n2(sum(eq.map(function (e) { return (st[e.id] || {}).akw; }))), n2(sum(eq.map(function (e) { return (st[e.id] || {}).akva; }))), '', ''] }]), [1, 2, 3, 4, 5, 6, 7, 8]),
+      h('div', { class: 'row' }, K.btn('Download month (Excel)', function () { var rows = []; ds.forEach(function (d) { var rr = S.reads[d].r || {}; equipList().forEach(function (e) { var x = rr[e.id]; if (x) rows.push({ Date: d, Area: e.area || '', Component: e.name, V: x[0], 'I (A)': x[1], kW: x[2], kVA: x[3], PF: x[4] }); }); }); K.xlsx('Electrical-readings-' + m + '.xlsx', { Readings: rows }); }))));
+  }
+}
+function genFig(g) {
+  var t = cfg().tariff, load = (g.millKw || 0) + (g.plantKw || 0), hrs = (g.hrsDay || 0) * (g.days || 0), kwh = load * hrs, fx = g.fx || cfg().fx || null;
+  var fuelL = kwh * (g.lPerKwh || 0), dg = fuelL * (g.diesel || 0);
+  var en = kwh * (t.unit || 0), dem = load * (t.kva || 0), sub = en + dem + (t.service || 0), grid = sub * (1 + (t.vat || 0) + (t.rea || 0) + (t.ewura || 0));
+  var prod = (g.tpd || 0) * (g.days || 0) * (g.rec || 0) / 100;
+  return { load: load, kva: g.pf ? load / g.pf : null, kwh: kwh, fuelL: fuelL, fuelHr: load * (g.lPerKwh || 0), dg: dg, grid: grid, dgKwh: kwh ? dg / kwh : null, gridKwh: kwh ? grid / kwh : null, fx: fx, prod: prod,
+    dgT: prod && fx ? dg / fx / prod : null, gridT: prod && fx ? grid / fx / prod : null, fits: g.kva && g.pf ? load / g.pf <= g.kva : null };
+}
+function vGen(v) {
+  var g = ui.gen || Object.assign({}, cfg().gen); ui.gen = g;
+  var spec = [['millKw', 'HV (mill) load, kW'], ['plantKw', 'LV plant load, kW'], ['pf', 'Power factor'], ['kva', 'Generator size, kVA'], ['lPerKwh', 'Diesel use, litres per kWh'], ['diesel', 'Diesel price, TZS per litre'], ['hrsDay', 'Hours per day'], ['days', 'Days per month'], ['tpd', 'Plant feed, tonnes per day'], ['rec', 'Product recovery %'], ['fx', 'TZS per USD']];
+  var out = h('div'), draw = function () { var r = genFig(g); out.textContent = '';
+    add(out, h('div', { class: 'tiles' }, U.tile('Total load', n0(r.load) + ' kW', r.kva ? n0(r.kva) + ' kVA demand' + (r.fits === false ? ' · above generator size' : '') : ''), U.tile('Energy per month', n0(r.kwh) + ' kWh', n0(r.fuelL) + ' L diesel (' + n1(r.fuelHr) + ' L/h)'),
+      U.tile('Generator cost / month', 'TZS ' + n0(r.dg), r.fx ? 'USD ' + n0(r.dg / r.fx) : ''), U.tile('Grid cost / month', 'TZS ' + n0(r.grid), r.fx ? 'USD ' + n0(r.grid / r.fx) : ''),
+      U.tile('Cost per kWh (TZS)', n0(r.dgKwh) + ' vs ' + n0(r.gridKwh), 'Generator vs grid' + (r.dgKwh && r.gridKwh ? ' · ' + n1(r.dgKwh / r.gridKwh) + '× dearer' : '')),
+      U.tile('Power cost per tonne (USD)', r.dgT != null ? n0(r.dgT) + ' vs ' + n0(r.gridT) : '—', r.prod ? 'Generator vs grid · ' + n0(r.prod) + ' t product per month' : 'Set feed and recovery')));
+    add(out, bars([{ l: 'Generator', v: r.dg, t: 'TZS ' + n0(r.dg) }, { l: 'Grid', v: r.grid, t: 'TZS ' + n0(r.grid) }]));
+  };
+  var inputs = h('div', { class: 'formgrid' }, spec.map(function (s) { var inp = h('input', { type: 'number', step: 'any', value: g[s[0]] == null ? '' : g[s[0]], oninput: function () { g[s[0]] = inp.value === '' ? null : +inp.value; draw(); } }); return U.lab(s[1], inp); }));
+  draw();
+  add(v, K.card('Generator vs grid', 'Monthly cost of running the plant on a diesel generator compared with the grid tariff (energy, demand, service, VAT and levies). Change any figure to test a case.', inputs, out,
+    h('div', { class: 'row' }, K.btn('Save as default', function () { saveCfg({ gen: g }, 'Generator comparison changed').then(function () { U.toast('Saved.'); }).catch(K.fail); }, true, !can(3)), K.btn('Reset', function () { ui.gen = null; U.rerender(); })),
+    h('p', { class: 'note', text: 'Diesel use varies with the generator make and load. Grid figures use the tariff under Enter data › Tariff & settings.' })));
+}
+function vExp(v) {
+  var ex = cfg().expansion;
+  add(v, K.card('Expansion headroom', 'How much of each transformer, incomer and large drive is used, and how much can still be added (keeping a safety margin).',
+    K.table(['Equipment', 'Unit', 'Designed rating', 'Designed kW', 'Actual current (A)', 'Actual load', 'Used', 'Spare', 'Can add (after margin)', ''], ex.map(function (x, i) { var u = x.rating ? x.kva / x.rating : null, sp = u == null ? null : 1 - u, ad = sp == null ? null : sp - (x.margin == null ? 0.15 : x.margin);
+      return [x.name, x.unit, n0(x.rating), n0(x.kw), n2(x.amps), n1(x.kva), pct(u), pct(sp), ad != null ? h('span', { class: 'el-flag' + (ad > 0.1 ? ' el-ok' : ''), text: pct(ad) + (x.rating ? ' · ' + n0(ad * x.rating) + ' ' + (x.unit || '') : '') }) : '',
+        can(3) ? h('button', { class: 'linkbtn', onclick: function () { var nx = ex.slice(); nx.splice(i, 1); saveCfg({ expansion: nx }, 'Expansion row removed').catch(K.fail); } }, 'Remove') : '']; }), [2, 3, 4, 5, 6, 7], { empty: 'No expansion figures yet.' })));
+  var f = K.form([{ k: 'name', label: 'Equipment', req: 1 }, { k: 'unit', label: 'Unit', t: 'sel', opts: ['kVA', 'kW', 'AMPS'] }, { k: 'rating', label: 'Designed rating', t: 'num', req: 1 }, { k: 'kw', label: 'Designed kW', t: 'num' }, { k: 'kv', label: 'Voltage (kV)', t: 'num' }, { k: 'amps', label: 'Actual current (A)', t: 'num' }, { k: 'pf', label: 'Power factor (optional)', t: 'num' }, { k: 'kva', label: 'Actual load (leave blank to work out)', t: 'num' }, { k: 'margin', label: 'Safety margin %', t: 'num', def: 15 }]);
+  add(v, K.card('Add equipment', 'Actual load = √3 × kV × amps (× PF when given).', f.el, h('div', { class: 'row' }, K.btn('Add', function () { var r = f.read(); if (!r) return; if (r.kva == null && r.kv && r.amps) r.kva = Math.sqrt(3) * r.kv * r.amps * (r.pf || 1); r.margin = (r.margin == null ? 15 : r.margin) / 100; delete r.pf;
+    saveCfg({ expansion: ex.concat([r]) }, 'Expansion row added').then(function () { U.toast('Added ' + r.name + '.'); }).catch(K.fail); }, true, !can(3)))));
+}
+
+/* ================= Enter data (upload + manual) ================= */
+function renderEntry(v, standalone) {
+  if (standalone) { U.offlineNote(v); add(v, h('div', { class: 'sec' }, U.secHead('Electrical data', 'Upload the plant electrical workbook or type each month\'s figures. Everything shows under Engineering › Electrical.'))); }
+  var ok = can(2);
+  /* upload */
+  var fi = h('input', { type: 'file', accept: '.xlsx,.xls,.xlsb,.xlsm', 'aria-label': 'Electrical workbook', onchange: function () { var f = fi.files[0]; if (!f) return; readFile(f); } });
+  var prev = h('div');
+  if (ui.pend) { var P = ui.pend, s = P.summary;
+    add(prev, h('div', { class: 'banner', text: 'Found in ' + P.file + ': ' + (s.bills.length ? 'bills for ' + s.bills.map(mName).join(', ') : 'no bill') + ' · ' + s.shifts + ' shifts · ' + s.equip + ' components · ' + s.days + ' days of readings in ' + s.areas.length + ' areas' + (P.cfg.gen ? ' · generator comparison' : '') + (P.cfg.expansion ? ' · ' + P.cfg.expansion.length + ' expansion rows' : '') + '. Saving replaces the same months and days; other months stay.' }),
+      P.notes.length ? h('p', { class: 'note', text: P.notes.join(' ') }) : null,
+      h('div', { class: 'row' }, K.btn('Save electrical data', function (e) { e.target.disabled = true; U.toast('Saving…'); saveParsed(P).then(function (n) { ui.pend = null; ui.m = ''; U.toast('Saved ' + n + ' records.'); U.rerender(); }).catch(function (er) { e.target.disabled = false; K.fail(er); }); }, true, !ok), K.btn('Cancel', function () { ui.pend = null; U.rerender(); })));
+  }
+  add(v, K.card('Upload the electrical workbook', 'Same layout as the plant electrical file: utility bill sheet, designed loads with shift hours and component list, one readings sheet per area (Date, then Voltage / Current / kW / kVA / PF per component), generator and expansion sheets. Any of them can be missing.', fi, prev));
+  /* bill */
+  var t = cfg().tariff, m0 = K.month(), last = dataMonths().slice(-1)[0], lb = last && S.months[last].bill || {};
+  var bf = K.form([{ k: 'month', label: 'Month (YYYY-MM)', req: 1, def: m0 }, { k: 'label', label: 'Billing period name', ph: 'DEC-JAN' }, { k: 'from', label: 'Period from', t: 'date' }, { k: 'to', label: 'Period to', t: 'date' }, { k: 'meterNo', label: 'Meter no.', def: lb.meterNo || '' },
+    { k: 'reading', label: 'Meter reading at end (kWh)', t: 'num' }, { k: 'md', label: 'Maximum demand (kVA)', t: 'num', req: 1 }, { k: 'kwh', label: 'Units consumed (kWh) — blank = from readings', t: 'num' }, { k: 'houseKwh', label: 'House load (kWh)', t: 'num' }, { k: 'runHrs', label: 'Plant running hours', t: 'num' }, { k: 'prodT', label: 'Production (t)', t: 'num' }, { k: 'tzs', label: 'Bill amount (TZS) — blank = work out from tariff', t: 'num' }]);
+  add(v, K.card('Monthly utility bill', 'Charges are worked out from the tariff (energy × kWh, demand × kVA, service, VAT and levies) unless you type the bill amount.', bf.el, h('div', { class: 'row' }, K.btn('Save bill', function () {
+    var r = bf.read(); if (!r) return; if (!/^\d{4}-\d{2}$/.test(r.month)) { U.toast('Month must look like 2026-12.'); return; }
+    if (r.kwh == null && r.reading != null) { var pv = months().filter(function (x) { return x < r.month && S.months[x].bill && S.months[x].bill.reading != null; }).slice(-1)[0]; if (pv) r.kwh = r.reading - S.months[pv].bill.reading; }
+    if (r.kwh == null) { U.toast('Type the units consumed or the meter reading.'); return; }
+    var typed = r.tzs; var b = billCalc(Object.assign({}, r)); if (typed != null) { b.tzs = typed; var fx = cfg().fx; b.usd = fx ? typed / fx : G.convert(typed, 'TZS', 'USD', r.to || null); b.costKwhTzs = typed / b.kwh; if (b.usd) b.costKwhUsd = b.usd / b.kwh; if (b.prodT && b.usd) b.costTonUsd = b.usd / b.prodT; }
+    if (b.houseKwh != null) b.plantKwh = b.kwh - b.houseKwh;
+    Object.keys(b).forEach(function (k) { if (b[k] === '' || b[k] === undefined) delete b[k]; });
+    saveMonth(r.month, { bill: b }, 'Electricity bill saved').then(function () { return db().doc('power/' + r.month).set(powerDoc(b, 'Manual entry')); }).then(function () { U.toast('Saved ' + mName(r.month) + ': TZS ' + n0(b.tzs) + '.'); ui.m = r.month; }).catch(K.fail);
+  }, true, !ok))));
+  /* meter */
+  var mf = K.form([{ k: 'd', label: 'Date', t: 'date', req: 1, def: K.today }, { k: 'reading', label: 'Main meter import kWh', t: 'num' }, { k: 'md', label: 'MD kVA', t: 'num' }, { k: 'reading2', label: 'Check meter kWh', t: 'num' },
+    { k: 'hv', label: 'House load V', t: 'num' }, { k: 'hi', label: 'House load I (A)', t: 'num' }, { k: 'hkw', label: 'House load kW', t: 'num' }, { k: 'hkva', label: 'House load kVA', t: 'num' }, { k: 'hread', label: 'House meter kWh reading', t: 'num' }, { k: 'hpf', label: 'House load PF', t: 'num' }]);
+  add(v, K.card('Meter readings', 'Main meter and house-load meter on any date.', mf.el, h('div', { class: 'row' }, K.btn('Save readings', function () {
+    var r = mf.read(); if (!r) return; var m = r.d.slice(0, 7), x = S.months[m] || {}, patch = {};
+    if (r.reading != null || r.md != null) patch.meter = mergeBy(x.meter, [{ d: r.d, reading: r.reading, md: r.md, reading2: r.reading2, md2: null }]);
+    if ([r.hv, r.hi, r.hkw, r.hkva, r.hread, r.hpf].some(function (q) { return q != null; })) { var hs = (x.house || []).filter(function (q) { return q.d < r.d && q.reading != null; }).slice(-1)[0]; patch.house = mergeBy(x.house, [{ d: r.d, v: r.hv, i: r.hi, kw: r.hkw, kva: r.hkva, reading: r.hread, kwh: hs && r.hread != null ? r.hread - hs.reading : null, pf: r.hpf }]); }
+    if (!Object.keys(patch).length) { U.toast('Type at least one reading.'); return; }
+    saveMonth(m, patch, 'Meter readings saved').then(function () { U.toast('Saved readings for ' + r.d + '.'); }).catch(K.fail);
+  }, true, !ok))));
+  /* shift hours */
+  var secs = cfg().sections;
+  if (secs.length) {
+    var sf = K.form([{ k: 'd', label: 'Date', t: 'date', req: 1, def: K.today }, { k: 's', label: 'Shift', t: 'sel', opts: ['Day', 'Night'] }, { k: 't', label: 'Target hours', t: 'num', def: 12 }].concat(secs.map(function (s, i) { return { k: 'h' + i, label: (s.shiftName || s.name) + ' running h', t: 'num' }; })));
+    add(v, K.card('Shift running hours', 'kWh per section = hours × load per running hour (set in Tariff & settings). The month\'s section totals update.', sf.el, h('div', { class: 'row' }, K.btn('Save shift', function () {
+      var r = sf.read(); if (!r) return; var m = r.d.slice(0, 7), x = S.months[m] || {}, hs = secs.map(function (s, i) { return r['h' + i]; });
+      if (!hs.some(function (q) { return q != null; })) { U.toast('Type the running hours for at least one section.'); return; }
+      var ks = hs.map(function (q, i) { return q == null || secs[i].perHour == null ? null : q * secs[i].perHour; });
+      var row = { d: r.d, s: r.s, t: r.t, h: hs, k: ks, tot: sum(ks) };
+      var sh = (x.shifts || []).filter(function (q) { return !(q.d === r.d && q.s === r.s); }).concat([row]);
+      var sections = secs.map(function (s, i) { var prev = (x.sections || [])[i] || {}; return { name: s.name, designed: s.designed, target: s.target, hrs: sum(sh.map(function (q) { return (q.h || [])[i]; })), kwh: sum(sh.map(function (q) { return (q.k || [])[i]; })), dgHrs: prev.dgHrs == null ? null : prev.dgHrs, dgKwh: prev.dgKwh == null ? null : prev.dgKwh }; });
+      saveMonth(m, { shifts: sh, sections: sections, secNames: secs.map(function (s) { return s.shiftName || s.name; }) }, 'Shift hours saved').then(function () { U.toast('Saved ' + r.d + ' ' + r.s + ': ' + n0(row.tot) + ' kWh.'); }).catch(K.fail);
+    }, true, !ok))));
+  }
+  /* component readings grid */
+  var ar = areas(), area = ui.area && ar.indexOf(ui.area) >= 0 ? ui.area : (ar[0] || '');
+  if (ar.length) {
+    var dIn = h('input', { type: 'date', value: ui.rdDay || K.today(), 'aria-label': 'Reading date', onchange: function () { ui.rdDay = dIn.value; U.rerender(); } });
+    var cur = ((S.reads[dIn.value] || {}).r) || {}, eq = equipList().filter(function (e) { return (e.area || e.cat) === area; }), ins = {};
+    var rows = eq.map(function (e) { var x = cur[e.id] || [], o = ins[e.id] = {}; var mk = function (j, lab) { var inp = h('input', { type: 'number', step: 'any', value: x[j] == null ? '' : x[j], 'aria-label': e.name + ' ' + lab }); o[j] = inp; return inp; };
+      return [e.name, n2(e.kw), mk(0, 'V'), mk(1, 'I'), mk(4, 'PF'), mk(2, 'kW'), mk(3, 'kVA')]; });
+    add(v, K.card('Daily component readings', 'Type V, I and PF; kW and kVA are worked out when left blank (V under 100 is read as kV).', h('div', { class: 'row' }, h('strong', { text: 'Area' }), K.select(ar.map(function (a) { return [a, a]; }), area, { 'aria-label': 'Area', onchange: function (e) { ui.area = e.target.value; U.rerender(); } }), dIn),
+      h('div', { class: 'el-grid' }, K.table(['Component', 'Rated kW', 'V', 'I (A)', 'PF', 'kW', 'kVA'], rows, [1], { empty: 'No components in this area.' })),
+      h('div', { class: 'row' }, K.btn('Save readings', function () {
+        var r = Object.assign({}, cur), n = 0;
+        Object.keys(ins).forEach(function (k) { var o = ins[k], g = function (j) { return o[j].value === '' ? null : +o[j].value; }; var vals = [g(0), g(1), g(2), g(3), g(4)];
+          if (!vals.some(function (q) { return q !== null; })) { delete r[k]; return; } var c2 = calcPower(vals[0], vals[1], vals[4]); if (vals[2] == null) vals[2] = c2[0] == null ? null : Math.round(c2[0] * 100) / 100; if (vals[3] == null) vals[3] = c2[1] == null ? null : Math.round(c2[1] * 100) / 100; r[k] = vals; n++; });
+        db().doc('elec_read/' + dIn.value).set({ date: dIn.value, r: r, at: U.nowIso(), by: G.state().id }).then(function () { G.audit('Component readings saved', area + ' · ' + dIn.value, n + ' components'); U.toast('Saved ' + n + ' readings for ' + dIn.value + '.'); }).catch(K.fail);
+      }, true, !ok))));
+  }
+  /* settings */
+  var c = cfg(), tf = K.form([{ k: 'unit', label: 'Energy rate (TZS per kWh)', t: 'num', def: c.tariff.unit }, { k: 'kva', label: 'Demand rate (TZS per kVA)', t: 'num', def: c.tariff.kva }, { k: 'service', label: 'Service charge (TZS)', t: 'num', def: c.tariff.service },
+    { k: 'vat', label: 'VAT %', t: 'num', def: c.tariff.vat != null ? Math.round(c.tariff.vat * 10000) / 100 : '' }, { k: 'rea', label: 'REA levy %', t: 'num', def: c.tariff.rea != null ? Math.round(c.tariff.rea * 10000) / 100 : '' }, { k: 'ewura', label: 'EWURA levy %', t: 'num', def: c.tariff.ewura != null ? Math.round(c.tariff.ewura * 10000) / 100 : '' }, { k: 'fx', label: 'TZS per USD (blank = company rate)', t: 'num', def: c.fx }]);
+  var secTa = h('textarea', { rows: String(Math.max(4, c.sections.length + 1)), 'aria-label': 'Sections', placeholder: 'Section | designed kWh per month | kWh per running hour | target hours per month\nCrushing | 178932 | 131.4 | 720' });
+  secTa.value = c.sections.map(function (s) { return [s.name, s.designed, s.perHour == null ? '' : Math.round(s.perHour * 1000) / 1000, s.target].join(' | '); }).join('\n');
+  add(v, K.card('Tariff & settings', 'Used to work out bills and shift energy. Uploading the workbook fills these in.', tf.el, U.lab('Plant sections (one per line)', secTa), h('div', { class: 'row' }, K.btn('Save settings', function () {
+    var r = tf.read(); if (!r) return; var p = function (x) { return x == null ? null : x / 100; };
+    var sections = secTa.value.split('\n').map(function (l) { return l.split('|').map(function (x) { return x.trim(); }); }).filter(function (a) { return a[0]; }).map(function (a) { var old = c.sections.filter(function (s) { return s.name === a[0]; })[0] || {}; return { name: a[0], designed: N(a[1]), perHour: N(a[2]), target: N(a[3]), shiftName: old.shiftName || a[0] }; });
+    saveCfg({ tariff: { unit: r.unit, kva: r.kva, service: r.service, vat: p(r.vat), rea: p(r.rea), ewura: p(r.ewura) }, fx: r.fx, sections: sections }, 'Electrical settings changed').then(function () { U.toast('Settings saved.'); }).catch(K.fail);
+  }, true, !can(3)))));
+}
+function readFile(f) {
+  if (!window.XLSX) { U.toast('The Excel reader is still loading.'); return; }
+  var rd = new FileReader();
+  rd.onload = function () { try { var wb = XLSX.read(new Uint8Array(rd.result), { type: 'array' }); if (!isElecBook(wb)) { U.toast('No electrical sheets found. Sheets: ' + wb.SheetNames.join(', ')); return; } ui.pend = parseBook(wb, f.name); U.rerender(); } catch (e) { U.toast('Could not read this file: ' + (e.message || e)); } };
+  rd.readAsArrayBuffer(f);
+}
+
+/* ================= Mechanical ================= */
+function renderMech(v) {
+  U.offlineNote(v);
+  var list = S.mech.slice().sort(function (a, b) { return (a.area || '') + (a.name || '') < (b.area || '') + (b.name || '') ? -1 : 1; }), q = norm(ui.mq);
+  var shown = list.filter(function (e) { return !q || norm(e.name + e.area + e.type + e.make).indexOf(q) >= 0; });
+  var due = list.filter(function (e) { return e.next && e.next <= K.today(); });
+  add(v, h('div', { class: 'sec' }, U.secHead('Mechanical', 'Mechanical equipment register and maintenance. Add equipment by hand now; the mechanical workbook can be loaded here once it is ready.'),
+    h('div', { class: 'tiles' }, U.tile('Equipment', String(list.length), ''), U.tile('Service due', String(due.length), due.length ? due.slice(0, 3).map(function (e) { return e.name; }).join(', ') : 'Nothing overdue'), U.tile('Out of service', String(list.filter(function (e) { return e.cond === 'Out of service'; }).length), ''))));
+  var e0 = ui.medit || {};
+  var f = K.form([{ k: 'name', label: 'Equipment', req: 1 }, { k: 'area', label: 'Area / section', dl: areas().concat(list.map(function (x) { return x.area; })).filter(function (x, i, a) { return x && a.indexOf(x) === i; }) }, { k: 'type', label: 'Type', dl: ['Crusher', 'Mill', 'Pump', 'Conveyor', 'Screen', 'Flotation cell', 'Filter press', 'Dryer', 'Compressor', 'Fan / blower', 'Gearbox', 'Vehicle', 'Other'] },
+    { k: 'make', label: 'Make / model' }, { k: 'serial', label: 'Serial no.' }, { k: 'cap', label: 'Capacity / size' }, { k: 'installed', label: 'Installed', t: 'date' }, { k: 'last', label: 'Last service', t: 'date' }, { k: 'next', label: 'Next service', t: 'date' },
+    { k: 'cond', label: 'Condition', t: 'sel', opts: ['Good', 'Fair', 'Needs repair', 'Out of service'] }, { k: 'note', label: 'Note' }], e0);
+  add(v, K.card(e0.id ? 'Edit ' + e0.name : 'Add equipment', null, f.el, h('div', { class: 'row' }, K.btn('Save', function () { var r = f.read(); if (!r) return; K.save('mech_equip', r, e0.id).then(function () { G.audit(e0.id ? 'Mechanical equipment changed' : 'Mechanical equipment added', r.name); U.toast('Saved ' + r.name + '.'); ui.medit = null; U.rerender(); }).catch(K.fail); }, true, !(G.level('mech') >= 2 && db())),
+    e0.id ? K.btn('Cancel', function () { ui.medit = null; U.rerender(); }) : null)));
+  add(v, K.card('Mechanical register (' + shown.length + ')', null, h('div', { class: 'row' }, h('input', { type: 'search', placeholder: 'Search', value: ui.mq, 'aria-label': 'Search mechanical equipment', oninput: function (e) { ui.mq = e.target.value; clearTimeout(ui.t3); ui.t3 = setTimeout(U.rerender, 250); } }),
+      K.btn('Download (Excel)', function () { K.xlsx('Mechanical-register.xlsx', { Mechanical: list.map(function (e) { return { Equipment: e.name, Area: e.area || '', Type: e.type || '', 'Make / model': e.make || '', Serial: e.serial || '', Capacity: e.cap || '', Installed: e.installed || '', 'Last service': e.last || '', 'Next service': e.next || '', Condition: e.cond || '', Note: e.note || '' }; }) }); })),
+    K.table(['Equipment', 'Area', 'Type', 'Make / model', 'Capacity', 'Last service', 'Next service', 'Condition', ''], shown.map(function (e) { return [e.name, e.area || '', e.type || '', e.make || '', e.cap || '', e.last || '', e.next ? h('span', { class: e.next <= K.today() ? 'el-flag' : null, text: e.next }) : '', e.cond || '',
+      G.level('mech') >= 2 ? h('span', null, h('button', { class: 'linkbtn', onclick: function () { ui.medit = e; U.rerender(); window.scrollTo(0, 0); } }, 'Edit'), G.level('mech') >= 3 ? h('button', { class: 'linkbtn', onclick: function () { db().doc('mech_equip/' + e.id).delete().then(function () { G.audit('Mechanical equipment removed', e.name); }).catch(K.fail); } }, 'Remove') : null) : '']; }), [], { empty: 'No mechanical equipment yet.' })));
+}
+
+window.GHElec = { parseBook: parseBook, isElecBook: isElecBook, saveParsed: saveParsed, state: function () { return S; }, calcPower: calcPower, genFig: genFig, billCalc: billCalc };
 })();
 
 </script>
