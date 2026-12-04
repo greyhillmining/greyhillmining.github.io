@@ -5814,7 +5814,7 @@ function perLabel() { if (ui.per === 'range') { var R = rng(); return R[0] + ' t
 function to() { return G.ccy(); }
 function cv(a, c, d) { return G.convert(+a || 0, c || 'USD', to(), d) || 0; }
 function m$(a) { return G.money(a, to(), null, { to: to() }); }
-function short$(a) { var s = U.sym ? U.sym(to()) : ''; var v = Math.abs(a); var t = v >= 1e9 ? U.num(v / 1e9, 2) + 'B' : v >= 1e6 ? U.num(v / 1e6, 2) + 'M' : v >= 1e4 ? U.num(v / 1e3, 1) + 'k' : U.num(v, 0); return (a < 0 ? '−' : '') + (s || '') + t + (s ? '' : ' ' + to()); }
+function short$(a) { /* full figures, never shortened (user asked, 4 Dec 2026) */ var c = to(), d = c === 'TZS' || c === 'KES' || c === 'JPY' ? 0 : 2; return (a < 0 ? '−' : '') + c + ' ' + U.num(Math.abs(+a || 0), d); }
 function go(tab) { if (G.level(tab) < 1) { U.toast('Your role cannot open that page.'); return; } if (window.GHApp) window.GHApp.goTab(tab); }
 function mt(n) { return U.num(n, 1) + ' MT'; }
 function monthsOfFy() { var s = fyStart(mo()), out = [], y = +s.slice(0, 4), m = 7; for (var i = 0; i < 12; i++) { out.push(y + '-' + String(m).padStart(2, '0')); m++; if (m > 12) { m = 1; y++; } } return out; }
@@ -6939,7 +6939,7 @@ function renderReport() {
     pw ? h('div', { class: 'tiles' },
       tile('Energy consumed', pw.kwh, 'kWh', 0, { prev: (p.power || {}).kwh, good: false, prevLabel: pl }),
       tile('Maximum demand', pw.kva, 'kVA', 0),
-      tile('Payable amount', pw.tzs === null ? null : pw.tzs / 1e6, 'M TZS', 2, { prev: p.power ? p.power.tzs / 1e6 : undefined, good: false, prevLabel: pl }),
+      tile('Payable amount', pw.tzs === null ? null : pw.tzs, 'TZS', 0, { prev: p.power ? p.power.tzs : undefined, good: false, prevLabel: pl }),
       tile('Power cost per dry tonne', r.usdPerDryT, 'USD/t', 1, { prev: p.usdPerDryT, good: false, prevLabel: pl }),
       tile('Energy per tonne milled', r.kwhPerT, 'kWh/t', 1, { prev: p.kwhPerT, good: false, prevLabel: pl }),
       tile('Average tariff', r.tzsPerKwh, 'TZS/kWh', 1)) : emptyState('Upload the ALC plant workbook to add power cost per tonne.'),
