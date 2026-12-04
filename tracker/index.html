@@ -4957,7 +4957,7 @@ var S = { imports: [] };
 var ui = { type: null, parsed: null, review: null, manual: null, file: '' };
 G.registerGroup({ id: 'entry', label: 'Data entry' }, 'inv');
 G.registerTab({ id: 'entry', label: 'Excel templates & upload', group: 'entry', def: { admin: 3, director: 1, pm: 3, manager: 3, staff: 2 } }, renderEntry);
-G.registerTab({ id: 'manual', label: 'Process entry', group: 'entry', def: { admin: 3, director: 0, pm: 3, manager: 3, staff: 2 } }, renderManual);
+G.registerTab({ id: 'manual', label: 'Process data', group: 'entry', def: { admin: 3, director: 0, pm: 3, manager: 3, staff: 2 } }, renderManual);
 G.onData('imports', function (d) { S.imports = d.sort(function (a, b) { return (b.at || '') < (a.at || '') ? -1 : 1; }); }, function (r) { return r.orderBy('at', 'desc').limit(200); });
 
 function X() { return G.state(); }
@@ -5281,7 +5281,7 @@ function renderEntry(v) {
     add(grid, h('div', { class: 'card tpl' }, h('h3', { text: t.title }), h('p', { class: 'note', text: 'Filled by: ' + t.who + '. Feeds: ' + t.fills + '.' }),
       t.gh ? h('p', { class: 'note', text: t.gh }) : null,
       h('div', { class: 'row' }, h('button', { class: 'primary', onclick: function () { download(k, 'gen'); } }, '↓ Blank template'), h('button', { onclick: function () { download(k, 'gh'); } }, '↓ Filled example'),
-        L >= 2 ? h('button', { class: 'linkbtn', onclick: function () { ui.manual = k; if (window.GHApp) window.GHApp.goTab('manual'); } }, 'Process entry') : null)));
+        L >= 2 ? h('button', { class: 'linkbtn', onclick: function () { ui.manual = k; if (window.GHApp) window.GHApp.goTab('manual'); } }, 'Process data') : null)));
   });
   add(v, h('div', { class: 'sec' }, h('h3', { class: 'subh', text: 'Templates' }), h('p', { class: 'muted small', text: 'Blank template: the columns, an Instructions sheet and a Lists sheet, with one example row to overwrite. Filled example: the same template with a realistic row, to show what goes where. Both upload the same way, and every template is also on its own page under "Excel template for this page".' }), grid));
   if (S.imports.length) add(v, h('div', { class: 'sec' }, h('h3', { class: 'subh', text: 'Upload history' }),
@@ -5355,7 +5355,7 @@ function renderManual(v) {
     fields[c.k] = el; return U.lab(c.h + (c.req ? ' *' : ''), el);
   }));
   var batch = ui.batch && ui.batch.type === type ? ui.batch.rows : [];
-  add(v, h('div', { class: 'sec' }, U.secHead('Process entry', 'Type records one at a time, with the same checks as the Excel upload. Add several, then save them together' + (canPost() ? '.' : ' and send them to the Manager for review.')),
+  add(v, h('div', { class: 'sec' }, U.secHead('Process data', 'Type records one at a time, with the same checks as the Excel upload. Add several, then save them together' + (canPost() ? '.' : ' and send them to the Manager for review.')),
     h('div', { class: 'row' }, U.lab('What are you entering?', picker), h('span', { class: 'muted small', text: 'Feeds: ' + t.fills })),
     h('div', { class: 'card' }, form, h('div', { class: 'row' }, h('button', { class: 'primary', onclick: function () {
       var raw = {}; Object.keys(fields).forEach(function (k) { raw[k] = fields[k].value; });
