@@ -90,6 +90,16 @@ select.lv { padding: 3px 6px; font-size: 12.5px } select.lv0 { color: var(--mute
 label.kchip { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); cursor: pointer }
 #xCtrls { margin-right: 6px }
 .tplgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px } .tpl .row { margin-top: auto }
+.tplbar { border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; background: var(--surface); padding: 8px 12px; margin: 10px 0 14px }
+.tplbar > summary { cursor: pointer; list-style: revert; padding: 2px 0; min-width: 0; overflow-wrap: anywhere }
+.tplbar[open] > summary { margin-bottom: 6px }
+.tplrow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 8px 0; border-top: 1px solid var(--line) }
+.tplrow-t { display: grid; gap: 2px; min-width: min(100%, 260px); flex: 1 1 260px }
+.tplrow-b { display: flex; flex-wrap: wrap; gap: 6px; align-items: center }
+.guide > summary { cursor: pointer; font-size: 15px; padding: 2px 0 }
+.guide-list { margin: 8px 0 0; padding-left: 22px; display: grid; gap: 10px }
+.guide-step p { margin: 2px 0 4px } .guide-step .chip { margin-left: 8px } .guide-step.done > div > b { color: var(--muted) }
+.guide-step .row { gap: 4px 14px; margin: 0 }
 .hlcard { border-color: var(--warn); background: var(--warn-soft) }
 .banner.ok { background: var(--good-soft); color: var(--good) }
 tr.errrow td { background: color-mix(in srgb, var(--bad-soft) 55%, transparent) }
@@ -1605,6 +1615,16 @@ window.GHGrader={
   setExtMoves:fn=>{ extMoves=fn; },
   refresh:()=>{ render(); notify(); },
   locNames:()=>locNames().filter(l=>l.type!=='Out'&&l.type!=='Dump').map(l=>l.name),
+  /* Save a stock count from the Excel template: rows already in grader shape. Merges with a count saved for the same date (same ref = replaced). */
+  saveCount:async(date,rows,source)=>{ if(!S.db) throw new Error('Saved data is not reachable.');
+    let base=[]; const old=S.snaps[date]; if(old&&!old.builtin){ for(let i=0;i<(old.chunks||0);i++){ const s=await S.db.doc(`snapshots/${date}/chunks/${i}`).get(); if(s.exists) (s.data().rows||[]).forEach(r=>base.push(unpack(r))); } }
+    const by={}; base.forEach(r=>by[r.ref]=r); rows.forEach(r=>by[r.ref]=r); const all=Object.values(by);
+    const known=locNames().map(l=>l.name); for(const l of [...new Set(all.map(r=>r.l))].filter(x=>!known.includes(x))) await S.db.doc('locations/'+key(l)).set({name:l,type:'Store',note:'Added from '+source,at:new Date().toISOString()});
+    const CH=400, chunks=Math.ceil(all.length/CH);
+    for(let i=0;i<chunks;i++) await S.db.doc(`snapshots/${date}/chunks/${i}`).set({rows:all.slice(i*CH,(i+1)*CH).map(pack)});
+    if(old&&!old.builtin) for(let i=chunks;i<(old.chunks||0);i++) await S.db.doc(`snapshots/${date}/chunks/${i}`).delete();
+    await S.db.doc('snapshots/'+date).set({date,source,count:all.length,chunks,totals:totalsOf(all),at:new Date().toISOString(),by:S.uid||''});
+    delete S.chunkCache[date]; S.snaps[date]={date,source,count:all.length,chunks,builtin:false}; if(date>=latestSnap()){ S.snapDate=date; S.today=true; } await loadSnap(S.snapDate); render(); notify(); return all.length; },
   lots:()=>effective()||[], bandOf:loi=>bandOf(loi), bandName:i=>bandName(i), bandLabels:()=>bandsLabels(), key:x=>key(x), snapDate:()=>S.snapDate, labDocs:()=>S.lab
 };
 /* ============ boot ============ */
@@ -1911,6 +1931,7 @@ function render(tab) {
   else if (tab === 'perms') renderPerms(v);
   else if (tab === 'company') renderCompany(v);
   else if (EXT[tab]) { try { EXT[tab](v); } catch (e) { console.error(e); add(v, h('div', { class: 'banner', text: 'Something went wrong drawing this view: ' + e.message })); } }
+  if (window.GHX && GHX.afterTab) { try { GHX.afterTab(tab, v); } catch (e) { console.error(e); } }
   resolveNames(v);
 }
 function offlineNote(v) { if (!X.db) add(v, h('div', { class: 'banner', text: 'Saved data is not reachable in this view, so changes here are not kept. Open the app from its claude.ai link.' })); }
@@ -4210,7 +4231,7 @@ function renderAccounts(v) {
   }), [4], { empty: 'No accounts yet.' })));
 }
 
-G.fin = { accounts: function () { return S.accounts.filter(function (a) { return a.active !== false; }); }, balance: balance, accOpts: accOpts };
+G.fin = { tx: function () { return S.tx; }, accounts: function () { return S.accounts.filter(function (a) { return a.active !== false; }); }, balance: balance, accOpts: accOpts };
 })();
 
 </script>
@@ -4629,7 +4650,7 @@ function renderTrips(v) {
       L >= 3 && db() ? h('button', { class: 'linkbtn', onclick: function () { db().doc('trips/' + t.id).delete().then(function () { G.audit('Trip removed', t.route + ' · ' + t.truck); }).catch(K.fail); } }, 'Delete') : ''];
   }), [5, 6, 7, 8], { empty: 'No trips in this period.' })));
 }
-G.supply = { stock: stock, items: function () { return S.items; }, trips: function () { return S.trips; } };
+G.supply = { stock: stock, moves: function () { return S.moves; }, items: function () { return S.items; }, trips: function () { return S.trips; } };
 })();
 
 </script>
@@ -4799,6 +4820,7 @@ var CCY = U.CCYS.map(function (c) { return c[0]; });
 var DEPTS = ['Mining', 'Crushing', 'Milling', 'Flotation', 'Filtration', 'Drying', 'Screening', 'Bagging', 'Electrical', 'Mechanical', 'Power (TANESCO)', 'Water', 'Operations', 'Other'];
 G.listDef('products', 'Products', PRODUCTS); G.listDef('grades', 'Grades / quality', GRADES);
 G.listDef('depts', 'Downtime departments', DEPTS, 'Departments used to log plant downtime.');
+function K() { return G.kit; }
 function cats() { return (G.purchases && G.purchases.CATS) || ['Other']; }
 function ccs() { return (G.purchases && G.purchases.CC) || ['Plant']; }
 
@@ -4848,8 +4870,88 @@ var T = {
       { k: 'ccy', h: 'Currency', req: 1, t: 'list', list: CCY, gx: 'TZS', ex: 'USD' }, { k: 'method', h: 'Method', t: 'list', list: ['Bank transfer', 'Cash', 'Cheque', 'Mobile money', 'Offset / contra'], gx: 'Bank transfer', ex: 'Bank transfer' },
       { k: 'ref', h: 'Bank reference', t: 'text', gx: 'CRDB-1123', ex: '' }, { k: 'bill', h: 'Supplier invoice number paid', t: 'text', gx: 'PUMA-7781', ex: '' }] }
 };
-var ORDER = ['production', 'downtime', 'lab', 'customers', 'suppliers', 'invoices', 'receipts', 'bills', 'payments'];
-function listOf(c) { return c.list || (c.k === 'cat' ? cats() : c.k === 'cc' ? ccs() : null); }
+/* Lists mirrored from other modules (kept in sync with Admin › Products & lists). */
+var HRDEPTS = G.listDef('hrdepts', 'HR departments', ['Mining', 'Plant / processing', 'Laboratory', 'Workshop & maintenance', 'Transport & logistics', 'Stores', 'Security', 'Administration & finance', 'Sales & export', 'Management']);
+var ITEMCATS = G.listDef('itemcats', 'Store item categories', ['Fuel & lubricants', 'Spare parts', 'Reagents & chemicals', 'Bags & packing', 'Safety / PPE', 'Other']);
+var STORES = G.listDef('stores', 'Store locations', ['Main store', 'Plant store']);
+var STOCK_P = [['P50', 'P50 (+50 mesh)'], ['P80', 'P80 (+80 mesh)'], ['M80', 'M80 (−80 mesh)'], ['CYCLONE', 'Cyclone'], ['BAGFILTER', 'Bag filter'], ['FLOOR DUST', 'Floor dust']];
+var REASONS = ['Re-tested by lab', 'Re-sieved / re-processed', 'Lab result was wrong', 'Blended with other lots', 'Customer or third-party analysis', 'Other'];
+var ATT = [['P', 'Present'], ['A', 'Absent'], ['L', 'On leave'], ['S', 'Sick'], ['O', 'Off / rest day'], ['H', 'Public holiday'], ['T', 'Travel / training']];
+var MOVES = [['receive', 'Receive into store'], ['issue', 'Issue to use'], ['count', 'Stock count'], ['return', 'Return to store']];
+function units() { return (G.purchases && G.purchases.UNITS) || ['each', 'litre', 'kg', 'MT', 'bag', 'drum']; }
+function accNames() { return ((G.fin && G.fin.accounts()) || []).map(function (a) { return a.name; }); }
+
+Object.assign(T, {
+  targets: { title: 'Monthly plan & targets', who: 'Plant manager', fills: 'The "vs plan" chips, forecast and target colours on the dashboard', tab: 'data',
+    note: 'One row per month. Leave a cell empty if you have no target for it. Uploading a month again replaces those targets.',
+    cols: [{ k: 'month', h: 'Month', req: 1, t: 'month', gx: '2027-01', ex: '2027-01', n: 'YYYY-MM, e.g. 2027-01 for January 2027' },
+      { k: 'runHrs', h: 'Running hours (h)', t: 'num', gx: 620, ex: 600, n: 'Planned wet plant running hours for the month' }, { k: 'milled', h: 'Milled tonnage (t)', t: 'num', gx: 28000, ex: 20000 },
+      { k: 'oreTC', h: 'Ore grade (% TC)', t: 'num', gx: 9.5, ex: 8 }, { k: 'oreMoist', h: 'Ore moisture (%)', t: 'num', gx: 6, ex: 6 }, { k: 'feedRate', h: 'Feed rate (t/h)', t: 'num', gx: 45, ex: 40 },
+      { k: 'recovery', h: 'Expected recovery (%)', t: 'num', gx: 90, ex: 88 }, { k: 'concTC', h: 'Concentrate grade (% TC)', t: 'num', gx: 95, ex: 94 },
+      { k: 'wetT', h: 'Wet production (t)', t: 'num', gx: 1100, ex: 900 }, { k: 'dryT', h: 'Dry production (t)', t: 'num', gx: 950, ex: 800 }] },
+  dispatch: { title: 'Dispatches (product leaving site)', who: 'Dispatch clerk / stores', fills: 'Stock & dispatches, monthly report, FY trend', tab: 'stock',
+    note: 'One row per dispatch note and grade. The same note, grade and tonnes is only counted once, so re-uploading is safe.',
+    cols: [{ k: 'date', h: 'Dispatch date', req: 1, t: 'date', gx: '2026-12-02', ex: '2026-12-02' }, { k: 'dn', h: 'Dispatch note no.', req: 1, t: 'text', gx: 'DN/12-2026/001', ex: 'DN-0001', n: 'The delivery or dispatch note number' },
+      { k: 'material', h: 'Grade / material', req: 1, t: 'text', gx: 'P595', ex: 'P50 95%', n: 'Product and grade as written on the note, e.g. P50 95% or the company grade code' },
+      { k: 'qty', h: 'Quantity (t)', req: 1, t: 'num', gx: 25, ex: 20, n: 'Metric tonnes' }, { k: 'customer', h: 'Customer', t: 'text', gx: 'Qingdao Carbon Co.', ex: 'Customer Ltd' },
+      { k: 'truck', h: 'Truck / container no.', t: 'text', gx: 'T 123 ABC', ex: '' }] },
+  stockcount: { title: 'Stock count (bags / lots)', who: 'Stores / quality controller', fills: 'Stock by quality (LOI), quality bands, lab waiting list, dashboard stock', tab: 'grader',
+    note: 'One row per bag or lot in the yard on the count date. Rows with the same count date are saved together as that day\'s stock; a ref already counted that day is replaced.',
+    cols: [{ k: 'date', h: 'Count date', req: 1, t: 'date', gx: '2026-12-01', ex: '2026-12-01', n: 'The day the stock was counted' }, { k: 'ref', h: 'Bag / lot ref', req: 1, t: 'text', gx: 'GH+50/151', ex: 'LOT-0001', n: 'Unique number on the bag or lot. The lab uses the same ref.' },
+      { k: 'product', h: 'Product', req: 1, t: 'list', list: STOCK_P.map(function (p) { return p[1]; }), gx: 'P50 (+50 mesh)', ex: 'P50 (+50 mesh)' }, { k: 'cond', h: 'Condition', t: 'list', list: ['Dry', 'Wet'], gx: 'Dry', ex: 'Dry' },
+      { k: 'loc', h: 'Location', t: 'text', gx: 'Stock yard', ex: 'Stock yard', n: 'Yard, bin or warehouse. New names are added automatically.' }, { k: 'pdate', h: 'Production date', t: 'date', gx: '2026-11-20', ex: '2026-11-20' },
+      { k: 'kg', h: 'Weight (kg)', req: 1, t: 'num', gx: 1000, ex: 1000, n: 'Net weight in kg (1 MT = 1000)' }, { k: 'loi', h: 'LOI % (production)', t: 'num', gx: 95.8, ex: 95, n: 'Quality from sieving or the first test. A lab result later replaces it.' },
+      { k: 'fc', h: 'Fixed carbon %', t: 'num', gx: '', ex: '' }, { k: 'ash', h: 'Ash %', t: 'num', gx: '', ex: '' }, { k: 'm', h: 'Moisture %', t: 'num', gx: '', ex: '' }] },
+  qchange: { title: 'Quality changes (re-test / re-grade)', who: 'Quality controller', fills: 'Lab & quality › Quality changes, stock by quality, certificates', tab: 'qchange',
+    note: 'Use this when a lot\'s quality changes after the first lab result. The old value, who changed it and why are kept in the history.',
+    cols: [{ k: 'ref', h: 'Bag / lot ref', req: 1, t: 'text', gx: 'GH+50/151', ex: 'LOT-0001' }, { k: 'loi', h: 'New LOI %', req: 1, t: 'num', gx: 96.2, ex: 95.5 },
+      { k: 'fc', h: 'Fixed carbon %', t: 'num', gx: '', ex: '' }, { k: 'ash', h: 'Ash %', t: 'num', gx: '', ex: '' }, { k: 'm', h: 'Moisture %', t: 'num', gx: '', ex: '' },
+      { k: 'reason', h: 'Reason', req: 1, t: 'list', list: REASONS, gx: 'Re-tested by lab', ex: 'Re-tested by lab' }, { k: 'note', h: 'Note', t: 'text', gx: '', ex: '' }] },
+  employees: { title: 'Employees', who: 'HR officer', fills: 'People (HR) › Employees, attendance, leave and payroll', tab: 'staff',
+    note: 'One row per person. An existing employee no. is updated, a new one is added.',
+    cols: [{ k: 'no', h: 'Employee no.', req: 1, t: 'text', gx: 'EMP-0001', ex: 'EMP-0001' }, { k: 'name', h: 'Full name', req: 1, t: 'text', gx: 'Asha Mohamed', ex: 'Full Name' },
+      { k: 'dept', h: 'Department', req: 1, t: 'list', list: HRDEPTS, gx: 'Plant / processing', ex: 'Plant / processing' }, { k: 'position', h: 'Position / job title', t: 'text', gx: 'Shift supervisor', ex: 'Operator' },
+      { k: 'type', h: 'Employment type', t: 'list', list: ['Permanent', 'Fixed-term contract', 'Casual / daily', 'Contractor', 'Intern'], gx: 'Permanent', ex: 'Permanent' }, { k: 'shift', h: 'Usual shift', t: 'list', list: ['Day', 'Night', 'General'], gx: 'Day', ex: 'Day' },
+      { k: 'start', h: 'Start date', t: 'date', gx: '2025-03-01', ex: '2025-03-01' }, { k: 'status', h: 'Status', t: 'list', list: ['Active', 'Suspended', 'Left'], gx: 'Active', ex: 'Active' },
+      { k: 'phone', h: 'Phone', t: 'text', gx: '', ex: '' }, { k: 'idNo', h: 'National ID / passport no.', t: 'text', gx: '', ex: '' }, { k: 'gender', h: 'Gender', t: 'list', list: ['Female', 'Male'], gx: '', ex: '' },
+      { k: 'leaveDays', h: 'Annual leave days', t: 'num', gx: 28, ex: 28 }, { k: 'payBasis', h: 'Pay basis', t: 'list', list: ['Monthly salary', 'Daily rate', 'Hourly rate'], gx: 'Monthly salary', ex: 'Monthly salary' },
+      { k: 'rate', h: 'Salary / rate', t: 'num', gx: 900000, ex: '', n: 'Per month, day or hour, as the pay basis says' }, { k: 'ccy', h: 'Pay currency', t: 'list', list: CCY, gx: 'TZS', ex: 'TZS' },
+      { k: 'allow', h: 'Fixed allowances per month', t: 'num', gx: '', ex: '' }, { k: 'bank', h: 'Bank / mobile money', t: 'text', gx: '', ex: '' }, { k: 'account', h: 'Account no.', t: 'text', gx: '', ex: '' }, { k: 'taxNo', h: 'Tax / social security no.', t: 'text', gx: '', ex: '' }] },
+  attendance: { title: 'Attendance', who: 'Timekeeper / supervisor', fills: 'People (HR) › Attendance and the payroll sheet', tab: 'attend',
+    note: 'One row per person per day. Employees must exist first (Employees template). A day uploaded again updates those people only.',
+    cols: [{ k: 'date', h: 'Date', req: 1, t: 'date', gx: '2026-12-01', ex: '2026-12-01' }, { k: 'emp', h: 'Employee no.', req: 1, t: 'text', gx: 'EMP-0001', ex: 'EMP-0001' },
+      { k: 'status', h: 'Status', req: 1, t: 'list', list: ATT.map(function (a) { return a[1]; }), gx: 'Present', ex: 'Present' }, { k: 'hrs', h: 'Hours worked', t: 'num', gx: 8, ex: 8 },
+      { k: 'ot', h: 'Overtime hours', t: 'num', gx: 2, ex: '' }, { k: 'shift', h: 'Shift', t: 'list', list: ['Day', 'Night', 'General'], gx: 'Day', ex: 'Day' }] },
+  items: { title: 'Store items', who: 'Storekeeper', fills: 'Supply chain › Store items & stock, requisitions', tab: 'items',
+    note: 'One row per item. An existing item code is updated, a new one is added. Opening quantities go in the Store movements template (type Stock count).',
+    cols: [{ k: 'code', h: 'Item code', req: 1, t: 'text', gx: 'IT-0001', ex: 'IT-0001' }, { k: 'name', h: 'Description', req: 1, t: 'text', gx: 'Diesel', ex: 'Item description' },
+      { k: 'cat', h: 'Category', t: 'list', list: ITEMCATS, gx: 'Fuel & lubricants', ex: 'Spare parts' }, { k: 'unit', h: 'Unit', t: 'list', list: null, gx: 'litre', ex: 'each' },
+      { k: 'reorder', h: 'Reorder level', t: 'num', gx: 5000, ex: '' }, { k: 'reorderQty', h: 'Usual order quantity', t: 'num', gx: 20000, ex: '' }, { k: 'cost', h: 'Unit cost', t: 'num', gx: 3200, ex: '' },
+      { k: 'ccy', h: 'Cost currency', t: 'list', list: CCY, gx: 'TZS', ex: 'TZS' }, { k: 'store', h: 'Usual store', t: 'list', list: STORES, gx: STORES[0] || 'Main store', ex: STORES[0] || 'Main store' }, { k: 'partNo', h: 'Maker part no.', t: 'text', gx: '', ex: '' }] },
+  smoves: { title: 'Store movements (receive / issue / count)', who: 'Storekeeper', fills: 'Supply chain › Receive & issue, stock on hand, cost per tonne', tab: 'smoves',
+    note: 'One row per movement. Items must exist first (Store items template). Use type Stock count for opening balances.',
+    cols: [{ k: 'date', h: 'Date', req: 1, t: 'date', gx: '2026-12-01', ex: '2026-12-01' }, { k: 'type', h: 'Type', req: 1, t: 'list', list: MOVES.map(function (m) { return m[1]; }), gx: 'Receive into store', ex: 'Stock count' },
+      { k: 'code', h: 'Item code', req: 1, t: 'text', gx: 'IT-0001', ex: 'IT-0001' }, { k: 'qty', h: 'Quantity', req: 1, t: 'num', gx: 6000, ex: 10 }, { k: 'store', h: 'Store', req: 1, t: 'list', list: STORES, gx: STORES[0] || 'Main store', ex: STORES[0] || 'Main store' },
+      { k: 'unitCost', h: 'Unit cost (receipts)', t: 'num', gx: 3200, ex: '', n: 'Only for receipts. Issues are costed at average cost.' }, { k: 'cc', h: 'Cost centre (issues)', t: 'list', list: null, gx: '', ex: '' },
+      { k: 'party', h: 'Supplier / issued to', t: 'text', gx: 'Puma Energy Tanzania', ex: '' }, { k: 'ref', h: 'GRN / requisition no.', t: 'text', gx: 'GRN-118', ex: '' }] },
+  expenses: { title: 'Expenses (bank / petty cash)', who: 'Accountant / cashier', fills: 'Banking & cash › Expenses, cash book, cost per tonne', tab: 'expenses',
+    note: 'Money paid straight from a bank or cash account without a purchase order. The account must exist first (Banking & cash › Bank & cash accounts). Amount is in that account\'s currency.',
+    cols: [{ k: 'date', h: 'Date', req: 1, t: 'date', gx: '2026-12-01', ex: '2026-12-01' }, { k: 'account', h: 'Paid from account', req: 1, t: 'text', gx: 'Plant petty cash', ex: 'Petty cash', n: 'Exactly as named in Bank & cash accounts' },
+      { k: 'cat', h: 'Category', req: 1, t: 'list', list: null, gx: 'Fuel & lubricants', ex: 'Spare parts' }, { k: 'cc', h: 'Cost centre', t: 'list', list: null, gx: 'Plant', ex: 'Plant' },
+      { k: 'payee', h: 'Paid to', t: 'text', gx: 'Local fuel station', ex: '' }, { k: 'amount', h: 'Amount', req: 1, t: 'num', gx: 250000, ex: 100 }, { k: 'ref', h: 'Receipt / voucher no.', t: 'text', gx: 'PV-0012', ex: '' }, { k: 'note', h: 'What for', t: 'text', gx: 'Diesel for generator, 80 L', ex: '' }] }
+});
+T.lab.cols = [{ k: 'ref', h: 'Bag / lot ref', req: 1, t: 'text', gx: 'GH+50/151', ex: 'LOT-0001', n: 'Same ref as on the bag and in the stock count' }, { k: 'sampleDate', h: 'Sampled on', t: 'date', gx: '2026-11-30', ex: '' },
+  { k: 'date', h: 'Test date', t: 'date', gx: '2026-12-01', ex: '2026-12-01' }, { k: 'loi', h: 'LOI %', req: 1, t: 'num', gx: 96.8, ex: 95.5, n: 'Carbon by loss on ignition, 0 to 100' },
+  { k: 'fc', h: 'Fixed carbon %', t: 'num', gx: 95.9, ex: '' }, { k: 'ash', h: 'Ash %', t: 'num', gx: 3.1, ex: '' }, { k: 'm', h: 'Moisture %', t: 'num', gx: 0.3, ex: '' }, { k: 'vm', h: 'Volatile matter %', t: 'num', gx: '', ex: '' },
+  { k: 'p50', h: 'Sieve +50 mesh %', t: 'num', gx: '', ex: '' }, { k: 'p80', h: 'Sieve +80 mesh %', t: 'num', gx: '', ex: '' }, { k: 'm80', h: 'Sieve −80 mesh %', t: 'num', gx: '', ex: '' },
+  { k: 'analyst', h: 'Analyst', t: 'text', gx: '', ex: '' }, { k: 'labName', h: 'Laboratory', t: 'text', gx: 'Site lab', ex: 'Site lab' }];
+T.lab.fills = 'Lab & quality, stock by quality (LOI), quality bands, certificates of analysis'; T.lab.tab = 'labres';
+var ORDER = ['targets', 'production', 'downtime', 'dispatch', 'stockcount', 'lab', 'qchange', 'customers', 'suppliers', 'invoices', 'receipts', 'bills', 'payments', 'expenses', 'employees', 'attendance', 'items', 'smoves'];
+/* Which templates show on which page (the "Excel template for this page" bar). */
+var PAGE = { data: ['production', 'downtime', 'targets', 'dispatch'], daily: ['production', 'downtime'], stock: ['dispatch', 'stockcount'], grader: ['stockcount', 'lab', 'qchange'],
+  labres: ['lab', 'stockcount'], qchange: ['qchange', 'lab'], customers: ['customers'], sdocs: ['invoices'], receipts: ['receipts'], suppliers: ['suppliers'], pdocs: ['bills'], payments: ['payments'],
+  expenses: ['expenses'], book: ['expenses'], staff: ['employees'], attend: ['attendance'], items: ['items', 'smoves'], smoves: ['smoves', 'items'] };
+function listOf(c) { return c.list || (c.k === 'cat' ? cats() : c.k === 'cc' ? ccs() : c.k === 'unit' ? units() : null); }
 
 var S = { imports: [] };
 var ui = { type: null, parsed: null, review: null, manual: null, file: '' };
@@ -4876,25 +4978,26 @@ function download(type, flavour) {
   if (!window.XLSX || !XLSX.utils.aoa_to_sheet) { U.toast('Excel is not available right now. Try again in a moment.'); return; }
   var t = T[type], gh = flavour === 'gh', cfg = G.cfg();
   var head = t.cols.map(function (c) { return c.h + (c.req ? ' *' : ''); });
-  var ex = t.cols.map(function (c) { return gh ? c.gx : c.ex; });
+  var ex = t.cols.map(function (c) { return exv(c, gh); });
   var data = XLSX.utils.aoa_to_sheet([head, ex]);
   data['!cols'] = t.cols.map(function (c) { return { wch: Math.max(12, c.h.length + 4) }; });
   data['!freeze'] = { xSplit: 0, ySplit: 1 };
-  var ins = [['GHT:' + type + ':' + VER], [(gh ? (cfg.company || 'Greyhill Mining Limited') + ' format' : 'General graphite industry format') + ' · ' + t.title],
+  var ins = [['GHT:' + type + ':' + VER], [t.title + ' · ' + (gh ? 'filled example' : 'blank template') + (cfg.company ? ' · ' + cfg.company : '')],
     [''], ['How to use'], ['1. Fill one row per record on the "Data" sheet. Row 2 is an example: overwrite or delete it.'],
     ['2. Columns marked * are required. Dates as YYYY-MM-DD (or a normal Excel date). Numbers without units or commas.'],
-    ['3. Pick values from the "Lists" sheet where a column has a fixed list.'], ['4. Filled by: ' + t.who + '. Then upload it in Greyhill Tracker › Data entry › Excel templates & upload.'],
-    ['5. A Manager reviews the upload before anything is saved, unless a Manager uploads it.'], t.note ? ['Note: ' + t.note] : [''], t.gh && gh ? ['Greyhill: ' + t.gh] : [''], [''],
-    ['Column', 'Required', 'Type', 'Allowed values / note']].concat(t.cols.map(function (c) { var l = listOf(c); return [c.h, c.req ? 'Yes' : '', c.t === 'num' ? 'Number' : c.t === 'date' ? 'Date' : c.t === 'list' ? 'Pick from list' : 'Text', l ? l.join(', ') : '']; }));
+    ['3. Pick values from the "Lists" sheet where a column has a fixed list.'], ['4. Filled by: ' + t.who + '. Then upload it on the page it feeds ("Excel template for this page" › Upload filled file) or in Data entry › Excel templates & upload.'],
+    ['5. A Manager reviews the upload before anything is saved, unless a Manager uploads it.'], t.note ? ['Note: ' + t.note] : [''], t.gh && gh && /greyhill/i.test(cfg.company || '') ? ['Greyhill: ' + t.gh] : [''], [''],
+    ['Column', 'Required', 'Type', 'Allowed values / note']].concat(t.cols.map(function (c) { var l = listOf(c); return [c.h, c.req ? 'Yes' : '', c.t === 'num' ? 'Number' : c.t === 'date' ? 'Date' : c.t === 'month' ? 'Month (YYYY-MM)' : c.t === 'list' ? 'Pick from list' : 'Text', [c.n || '', l ? 'Allowed: ' + l.join(', ') : ''].filter(Boolean).join('. ')]; }));
   var insWs = XLSX.utils.aoa_to_sheet(ins); insWs['!cols'] = [{ wch: 34 }, { wch: 10 }, { wch: 14 }, { wch: 90 }];
   var lists = t.cols.filter(function (c) { return listOf(c); }), maxL = Math.max.apply(null, [0].concat(lists.map(function (c) { return listOf(c).length; })));
   var la = [lists.map(function (c) { return c.h; })]; for (var i = 0; i < maxL; i++) la.push(lists.map(function (c) { return listOf(c)[i] || ''; }));
   var wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, data, 'Data'); XLSX.utils.book_append_sheet(wb, insWs, 'Instructions'); if (lists.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(la), 'Lists');
-  var name = (gh ? 'Greyhill' : 'General') + '-template-' + t.title.replace(/[^\w]+/g, '-').replace(/-+$/, '') + '.xlsx';
+  var name = (gh ? 'Example' : 'Template') + '-' + t.title.replace(/[^\w]+/g, '-').replace(/-+$/, '') + '.xlsx';
   U.saveFile(name, new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
 }
 
+function exv(c, gh) { return gh ? c.gx : (c.ex !== '' && c.ex !== undefined ? c.ex : c.gx); }
 // ---------- parse & check ----------
 function toDate(v) {
   if (v === null || v === undefined || v === '') return null;
@@ -4906,21 +5009,34 @@ function toDate(v) {
   var p = Date.parse(s); return isNaN(p) ? undefined : new Date(p).toISOString().slice(0, 10);
 }
 function isExample(type, raw) {
-  return ['gx', 'ex'].some(function (f) { var cols = T[type].cols.filter(function (c) { return c[f] !== '' && c[f] !== undefined; }); return cols.length && cols.every(function (c) { var v = raw[c.k]; if (c.t === 'date') return toDate(v) === c[f]; if (c.t === 'num') return toNum(v) === c[f]; return norm(v) === norm(c[f]); }); });
+  return [function (c) { return c.gx; }, function (c) { return c.ex; }, function (c) { return exv(c, false); }].some(function (f) { var cols = T[type].cols.filter(function (c) { return f(c) !== '' && f(c) !== undefined; }); return cols.length && cols.every(function (c) { var v = raw[c.k], e = f(c); if (c.t === 'date') return toDate(v) === e; if (c.t === 'month') return toMonth(v) === e; if (c.t === 'num') return toNum(v) === e; return norm(v) === norm(e); }); });
 }
+function toMonth(v) { if (v === null || v === undefined || v === '') return null; var s = String(v).trim(), m = s.match(/^(\d{4})[-\/.](\d{1,2})$/); if (m) return m[1] + '-' + m[2].padStart(2, '0'); var mm = s.match(/^(\d{1,2})[-\/.](\d{4})$/); if (mm) return mm[2] + '-' + mm[1].padStart(2, '0'); var d = toDate(v); return d ? d.slice(0, 7) : undefined; }
 function toNum(v) { if (v === null || v === undefined || v === '') return null; if (typeof v === 'number') return v; var s = String(v).replace(/[,\s]/g, '').replace(/%$/, ''); var n = Number(s); return isFinite(n) ? n : undefined; }
 function checkRow(type, raw, rowNo, ctx) {
   var t = T[type], out = {}, errs = [];
   t.cols.forEach(function (c) {
     var v = raw[c.k];
     if (c.t === 'date') { var d = toDate(v); if (d === undefined) errs.push({ col: c.h, msg: 'not a date' }); out[c.k] = d || null; }
+    else if (c.t === 'month') { var mo = toMonth(v); if (mo === undefined) errs.push({ col: c.h, msg: 'not a month (use YYYY-MM)' }); out[c.k] = mo || null; }
     else if (c.t === 'num') { var n = toNum(v); if (n === undefined) errs.push({ col: c.h, msg: 'not a number' }); else if (n !== null && n < 0) errs.push({ col: c.h, msg: 'is negative' }); out[c.k] = n === undefined ? null : n; }
     else if (c.t === 'list') { var l = listOf(c), s = v === null || v === undefined ? '' : String(v).trim(); if (s) { var hit = l.filter(function (x) { return norm(x) === norm(s); })[0]; if (!hit) errs.push({ col: c.h, msg: '"' + s + '" is not in the list' }); out[c.k] = hit || s; } else out[c.k] = ''; }
     else out[c.k] = v === null || v === undefined ? '' : String(v).trim();
     if (c.req && (out[c.k] === null || out[c.k] === '')) errs.push({ col: c.h, msg: 'is required' });
   });
   // cross-checks
-  if (type === 'lab' && out.loi !== null && (out.loi > 100)) errs.push({ col: 'LOI %', msg: 'above 100' });
+  ['loi', 'fc', 'ash', 'm', 'vm', 'p50', 'p80', 'm80', 'oreTC', 'oreMoist', 'recovery', 'concTC', 'cakeTC', 'cakeMoist'].forEach(function (k) { var c = t.cols.filter(function (x) { return x.k === k; })[0]; if (c && out[k] !== null && out[k] > 100) errs.push({ col: c.h, msg: 'is above 100%' }); });
+  if ((type === 'lab' || type === 'qchange') && out.ref && ctx.lots && !ctx.lots[norm(out.ref)]) errs.push({ col: 'Bag / lot ref', msg: 'not in the latest stock count (saved anyway)', warn: true });
+  if (type === 'qchange' && out.ref && ctx.lots && ctx.lots[norm(out.ref)] && ctx.lots[norm(out.ref)].loi === out.loi) errs.push({ col: 'New LOI %', msg: 'same as the quality now', warn: true });
+  if (type === 'stockcount' && out.kg !== null && out.kg > 5000) errs.push({ col: 'Weight (kg)', msg: 'over 5,000 kg for one bag: is this in kg?', warn: true });
+  if (type === 'dispatch' && out.dn && ctx.disp[norm(out.dn) + '|' + norm(out.material) + '|' + out.qty]) errs.push({ col: 'Dispatch note no.', msg: 'already in the register (will not be counted twice)', warn: true });
+  if (type === 'attendance' && out.emp && !ctx.emp[norm(out.emp)]) errs.push({ col: 'Employee no.', msg: 'employee not found: add them first (Employees template)' });
+  if (type === 'attendance' && out.hrs !== null && out.hrs > 24) errs.push({ col: 'Hours worked', msg: 'more than 24 hours' });
+  if (type === 'smoves' && out.code && !ctx.item[norm(out.code)]) errs.push({ col: 'Item code', msg: 'item not found: add it first (Store items template)' });
+  if (type === 'smoves' && /issue/i.test(out.type || '') && !out.cc) errs.push({ col: 'Cost centre (issues)', msg: 'is required for an issue' });
+  if (type === 'smoves' && out.qty === 0 && !/count/i.test(out.type || '')) errs.push({ col: 'Quantity', msg: 'is zero' });
+  if (type === 'expenses' && out.account && !ctx.acc[norm(out.account)]) errs.push({ col: 'Paid from account', msg: 'account not found: add it in Banking & cash › Bank & cash accounts' });
+  if (type === 'expenses' && out.amount === 0) errs.push({ col: 'Amount', msg: 'is zero' });
   if (type === 'production' && out.wetRun !== null && out.wetDown !== null && out.target && out.wetRun + out.wetDown > out.target + 0.25) errs.push({ col: 'Wet plant running (h)', msg: 'running + downtime is more than target hours' });
   if (type === 'production' && out.milled && !out.wetRun) errs.push({ col: 'Wet plant running (h)', msg: 'ore milled with zero running hours' });
   if (['invoices', 'receipts'].indexOf(type) >= 0 && out.customer && !ctx.cust[norm(out.customer)]) errs.push({ col: 'Customer name', msg: 'customer not found: add it first (Customers template)' });
@@ -4936,9 +5052,15 @@ function context() {
   ((G.purchases && G.purchases.suppliers()) || []).forEach(function (x) { s[norm(x.name)] = x; });
   ((G.sales && G.sales.docs()) || []).forEach(function (d) { if (d.no) { invNo[norm(d.no)] = d; if (d.kind === 'invoice' && d.status === 'issued') inv[norm(d.no)] = d; } });
   ((G.purchases && G.purchases.docs()) || []).forEach(function (d) { if (d.kind === 'bill' && d.status !== 'cancelled' && d.ref) { var sp = ((G.purchases.suppliers() || []).filter(function (x) { return x.id === d.supplier; })[0] || {}).name; billRef[norm(sp) + '|' + norm(d.ref)] = d; billRef['ref|' + norm(d.ref)] = d; } });
-  return { cust: c, sup: s, inv: inv, billRef: billRef, invNo: invNo };
+  var emp = {}, item = {}, acc = {}, disp = {}, lots = null;
+  ((G.hr && G.hr.employees()) || []).forEach(function (e) { if (e.no) emp[norm(e.no)] = e; });
+  ((G.supply && G.supply.items()) || []).forEach(function (i) { if (i.code) item[norm(i.code)] = i; });
+  ((G.fin && G.fin.accounts()) || []).forEach(function (a) { acc[norm(a.name)] = a; });
+  ((window.GHPlant && GHPlant.dispatches && GHPlant.dispatches()) || []).forEach(function (d) { disp[norm(d.dn) + '|' + norm(d.material) + '|' + d.qty] = d; });
+  if (window.GHGrader && GHGrader.lots) { lots = {}; GHGrader.lots().forEach(function (l) { lots[norm(l.ref)] = l; }); }
+  return { cust: c, sup: s, inv: inv, billRef: billRef, invNo: invNo, emp: emp, item: item, acc: acc, disp: disp, lots: lots };
 }
-function parseFile(file) {
+function parseFile(file, jump) {
   var rd = new FileReader();
   rd.onload = function () {
     try {
@@ -4964,7 +5086,7 @@ function parseFile(file) {
         if (isExample(type, raw)) { skipped++; continue; }
         rows.push(checkRow(type, raw, i + 1, ctx));
       }
-      ui.type = type; ui.parsed = { type: type, rows: rows, file: file.name, skipped: skipped }; U.rerender();
+      ui.type = type; ui.parsed = { type: type, rows: rows, file: file.name, skipped: skipped }; ui.review = null; if (jump && window.GHApp) window.GHApp.goTab('entry'); else U.rerender();
     } catch (e) { console.error(e); U.toast('Could not read this file: ' + e.message); }
   };
   rd.readAsArrayBuffer(file);
@@ -4980,7 +5102,85 @@ function apply(type, rows) {
     var coll = type, ex = type === 'customers' ? ctx.cust : ctx.sup;
     return seq(data, function (d) { var o = {}; Object.keys(d).forEach(function (k) { if (d[k] !== null && d[k] !== '') o[k] = d[k]; }); o.at = at; o.by = by; var e = ex[norm(d.name)]; n++; if (e) { var full = Object.assign({}, e, o); delete full.id; return D.doc(coll + '/' + e.id).set(full); } return D.collection(coll).add(o); }).then(function () { return n; });
   }
-  if (type === 'lab') return seq(data, function (d) { n++; return D.doc('lab/' + key(d.ref)).set({ ref: d.ref, loi: d.loi, ash: d.ash, fc: d.fc, m: d.m, date: d.date || today(), at: at, by: by || '' }); }).then(function () { return n; });
+  var GR = window.GHGrader, lkey = function (r) { return GR && GR.key ? GR.key(r) : key(r); }, done = function () { if (GR && GR.refresh) GR.refresh(); return n; };
+  if (type === 'lab') return seq(data, function (d) {
+    var l = ctx.lots && ctx.lots[norm(d.ref)], ref = l ? l.ref : d.ref, doc = { ref: ref, loi: d.loi, fc: d.fc, ash: d.ash, m: d.m, date: d.date || today(), at: at, by: by || '' };
+    ['vm', 'p50', 'p80', 'm80', 'sampleDate', 'analyst', 'labName'].forEach(function (k) { if (d[k] !== null && d[k] !== '' && d[k] !== undefined) doc[k] = d[k]; });
+    if (l && l.prodLoi != null) doc.prodLoi = l.prodLoi; n++; return D.doc('lab/' + lkey(ref)).set(doc);
+  }).then(done);
+  if (type === 'qchange') return seq(data, function (d) {
+    var l = ctx.lots && ctx.lots[norm(d.ref)], ref = l ? l.ref : d.ref, labs = (GR && GR.labDocs && GR.labDocs()) || {}, old = labs[lkey(ref)] || null;
+    var prev = old ? { loi: old.loi, date: old.date || '', source: old.source || 'Lab', reason: old.reason || '', by: old.by || '', at: old.at || '' } : { loi: l && l.prodLoi != null ? l.prodLoi : null, source: 'Production', date: l ? l.d || '' : '' };
+    var doc = Object.assign({}, old || {}, { ref: ref, loi: d.loi, fc: d.fc, ash: d.ash, m: d.m, date: today(), at: at, by: by || '', source: 'Manual change', reason: d.reason, note: d.note || '' });
+    delete doc.id; if (l && l.prodLoi != null) doc.prodLoi = l.prodLoi; doc.history = ((old && old.history) || []).concat([prev]).slice(-20);
+    n++; return D.doc('lab/' + lkey(ref)).set(doc);
+  }).then(done);
+  if (type === 'stockcount') {
+    if (!GR || !GR.saveCount) return Promise.reject(new Error('Stock by quality is not ready yet. Open Inventory › Stock by quality once, then try again.'));
+    var byD = {}; data.forEach(function (d) { (byD[d.date] = byD[d.date] || []).push(d); });
+    return seq(Object.keys(byD).sort(), function (dt) {
+      var rows = byD[dt].map(function (d) { var p = STOCK_P.filter(function (x) { return x[1] === d.product; })[0]; return { s: '(template)', p: p ? p[0] : 'P50', c: d.cond || 'Dry', l: d.loc || 'Stock yard', d: d.pdate || null, ref: d.ref, kg: d.kg, loi: d.loi, ash: d.ash, fc: d.fc, m: d.m }; });
+      n += rows.length; return GR.saveCount(dt, rows, 'Excel template');
+    }).then(function () { return n; });
+  }
+  if (type === 'targets') return seq(data, function (d) {
+    return D.doc('targets/' + d.month).get().then(function (snap) {
+      var o = snap && snap.exists ? snap.data() : {}; T.targets.cols.forEach(function (c) { if (c.k !== 'month' && d[c.k] !== null && d[c.k] !== undefined) { o[c.k] = d[c.k]; o['_manual_' + c.k] = true; } });
+      n++; return D.doc('targets/' + d.month).set(o);
+    });
+  }).then(function () { return n; });
+  if (type === 'dispatch') return D.doc('dispatches/all').get().then(function (snap) {
+    var all = (snap && snap.exists ? snap.data().rows : null) || [], have = {};
+    all.forEach(function (x) { have[norm(x.dn) + '|' + norm(x.material) + '|' + x.qty] = 1; });
+    data.forEach(function (d) { var k = norm(d.dn) + '|' + norm(d.material) + '|' + d.qty; if (have[k]) return; have[k] = 1; var r = { date: d.date, dn: d.dn, material: d.material, qty: d.qty, customer: d.customer || '' }; if (d.truck) r.truck = d.truck; all.push(r); n++; });
+    all.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+    return D.doc('dispatches/all').set({ rows: all });
+  }).then(function () { return n; });
+  if (type === 'employees') {
+    var PB = { 'Monthly salary': 'monthly', 'Daily rate': 'daily', 'Hourly rate': 'hourly' }, nE = 0;
+    return seq(data, function (d) {
+      var o = {}; Object.keys(d).forEach(function (k) { if (d[k] !== null && d[k] !== '') o[k] = d[k]; }); if (o.payBasis) o.payBasis = PB[o.payBasis] || 'monthly'; if (!o.status) o.status = 'Active';
+      var e = ctx.emp[norm(d.no)]; o.at = at; o.by = by; n++;
+      if (e) { var full = Object.assign({}, e, o); delete full.id; return D.doc('employees/' + e.id).set(full); }
+      return D.collection('employees').add(o);
+    }).then(function () { return n; });
+  }
+  if (type === 'attendance') {
+    var byDay = {}; data.forEach(function (d) { (byDay[d.date] = byDay[d.date] || []).push(d); });
+    return seq(Object.keys(byDay).sort(), function (dt) {
+      return D.doc('attendance/' + dt).get().then(function (snap) {
+        var cur = snap && snap.exists ? snap.data() : { date: dt, rows: {} }, rows = Object.assign({}, cur.rows || {});
+        byDay[dt].forEach(function (d) { var e = ctx.emp[norm(d.emp)], code = (ATT.filter(function (a) { return a[1] === d.status; })[0] || ['P'])[0]; rows[e.id] = { s: code, hrs: d.hrs !== null ? d.hrs : 0, ot: d.ot || 0, shift: d.shift || e.shift || '' }; n++; });
+        return D.doc('attendance/' + dt).set({ date: dt, rows: rows, by: by, at: at });
+      });
+    }).then(function () { return n; });
+  }
+  if (type === 'items') return seq(data, function (d) {
+    var o = { active: true }; Object.keys(d).forEach(function (k) { if (d[k] !== null && d[k] !== '') o[k] = d[k]; }); if (!o.unit) o.unit = 'each'; if (!o.ccy) o.ccy = 'TZS';
+    var e = ctx.item[norm(d.code)]; o.at = at; o.by = by; n++;
+    if (e) { var full = Object.assign({}, e, o); delete full.id; return D.doc('items/' + e.id).set(full); }
+    return D.collection('items').add(o);
+  }).then(function () { return n; });
+  if (type === 'smoves') {
+    var moves = ((G.supply && G.supply.moves && G.supply.moves()) || []).slice(), st = (G.supply && G.supply.stock && G.supply.stock()) || {}, PRE = { receive: 'GRN', issue: 'MIV', count: 'CNT', return: 'RTS' };
+    return seq(data, function (d) {
+      var it = ctx.item[norm(d.code)], t = (MOVES.filter(function (m) { return m[1] === d.type; })[0] || ['receive'])[0];
+      var r = { date: d.date, item: it.id, type: t, qty: d.qty, ccy: it.ccy || 'TZS', note: 'Imported from Excel' };
+      if (t === 'issue') { r.from = d.store; r.cc = d.cc; r.unitCost = Math.round(((st[it.id] && st[it.id].avg) || 0) * 100) / 100; } else r.to = d.store;
+      if (t === 'receive') r.unitCost = d.unitCost !== null ? d.unitCost : (+it.cost || 0); if (t === 'return' && d.cc) r.cc = d.cc;
+      if (d.party) r.party = d.party; if (d.ref) r.ref = d.ref;
+      r.no = K().nextNo(moves.filter(function (m) { return m.type === t; }), PRE[t], d.date); moves.push(r);
+      r.at = at; r.by = by; n++; return D.collection('stockmoves').add(r);
+    }).then(function () { return n; });
+  }
+  if (type === 'expenses') {
+    var tx = ((G.fin && G.fin.tx && G.fin.tx()) || []).slice();
+    return seq(data, function (d) {
+      var a = ctx.acc[norm(d.account)], r = { date: d.date, account: a.id, category: d.cat, cc: d.cc || '', payee: d.payee || '', amount: d.amount, ref: d.ref || '', note: d.note || '', kind: 'expense', ccy: a.ccy, status: 'posted' };
+      r.no = K().nextNo(tx.filter(function (t) { return t.kind === 'expense'; }), 'EXP', d.date); tx.push(r);
+      r.at = at; r.by = by; n++; return D.collection('cashtx').add(r);
+    }).then(function () { return n; });
+  }
   if (type === 'production' || type === 'downtime') {
     var byM = {}; data.forEach(function (d) { (byM[d.date.slice(0, 7)] = byM[d.date.slice(0, 7)] || []).push(d); });
     return seq(Object.keys(byM), function (m) {
@@ -5074,15 +5274,16 @@ function renderEntry(v) {
     h('div', { class: 'card' }, h('h3', { text: 'Upload a filled template' }),
       h('div', { class: 'drop', id: 'impDrop' }, h('p', { text: 'Drop the Excel file here, or choose it. The template type is detected automatically.' }),
         (function () { var i = h('input', { type: 'file', accept: '.xlsx,.xls,.csv', 'aria-label': 'Choose Excel file' }); i.addEventListener('change', function () { if (i.files[0]) parseFile(i.files[0]); }); return i; })()))));
+  add(v, guideCard());
   var grid = h('div', { class: 'tplgrid' });
   ORDER.forEach(function (k) {
     var t = T[k];
     add(grid, h('div', { class: 'card tpl' }, h('h3', { text: t.title }), h('p', { class: 'note', text: 'Filled by: ' + t.who + '. Feeds: ' + t.fills + '.' }),
       t.gh ? h('p', { class: 'note', text: t.gh }) : null,
-      h('div', { class: 'row' }, h('button', { class: 'primary', onclick: function () { download(k, 'gh'); } }, 'Greyhill format'), h('button', { onclick: function () { download(k, 'gen'); } }, 'General format'),
+      h('div', { class: 'row' }, h('button', { class: 'primary', onclick: function () { download(k, 'gen'); } }, '↓ Blank template'), h('button', { onclick: function () { download(k, 'gh'); } }, '↓ Filled example'),
         L >= 2 ? h('button', { class: 'linkbtn', onclick: function () { ui.manual = k; if (window.GHApp) window.GHApp.goTab('manual'); } }, 'Manual entry') : null)));
   });
-  add(v, h('div', { class: 'sec' }, h('h3', { class: 'subh', text: 'Templates' }), h('p', { class: 'muted small', text: 'Greyhill format comes with Greyhill examples and lists. General format is neutral, for any graphite producer or a new site starting from zero. Both upload the same way.' }), grid));
+  add(v, h('div', { class: 'sec' }, h('h3', { class: 'subh', text: 'Templates' }), h('p', { class: 'muted small', text: 'Blank template: the columns, an Instructions sheet and a Lists sheet, with one example row to overwrite. Filled example: the same template with a realistic row, to show what goes where. Both upload the same way, and every template is also on its own page under "Excel template for this page".' }), grid));
   if (S.imports.length) add(v, h('div', { class: 'sec' }, h('h3', { class: 'subh', text: 'Upload history' }),
     tbl(['When', 'Template', 'File', 'Rows', 'Status', 'By', 'Posted by'], S.imports.slice(0, 60).map(function (i) { return [U.when(i.at), (T[i.type] || {}).title || i.type, i.file, String(i.rows), h('span', { class: 'pill ' + (i.status === 'posted' ? 'approved' : i.status === 'rejected' ? 'changes' : 'submitted'), text: i.status === 'posted' ? 'Posted' + (i.count !== undefined ? ' · ' + i.count : '') : i.status === 'rejected' ? 'Rejected' : 'Waiting review' }), U.who(i.by), i.postedBy ? U.who(i.postedBy) : '']; }), [3])));
   setTimeout(function () {
@@ -5100,10 +5301,19 @@ function rowsTable(type, rows) {
     if (r.errs.length) tr._cls = 'errrow'; return tr;
   }), []);
 }
+function stockNote(good) {
+  var GR = window.GHGrader, cur = GR && GR.lots ? GR.lots().filter(function (l) { return l.status === 'In stock'; }).length : 0, last = GR && GR.snapDate ? GR.snapDate() : '';
+  var dates = {}; good.forEach(function (r) { dates[r.data.date] = (dates[r.data.date] || 0) + 1; });
+  var newest = Object.keys(dates).sort().pop() || '';
+  var msg = 'A stock count is the full list of bags or lots on the count date. The newest count becomes the current stock, and movements after it are added on top.';
+  if (newest && newest > last && cur && dates[newest] < cur / 2) msg += ' Check: this file has ' + dates[newest] + ' lots for ' + newest + ', but the current stock (' + last + ') has ' + cur + ' lots in stock. If this is only part of the yard, add the other lots to the same file before posting.';
+  return h('div', { class: 'banner', text: msg });
+}
 function renderPreview(v) {
   var p = ui.parsed, t = T[p.type], bad = p.rows.filter(function (r) { return r.errs.length; }), good = p.rows.filter(function (r) { return !r.errs.length; });
   add(v, h('div', { class: 'sec' }, U.secHead('Check upload · ' + t.title, p.file + ' · ' + p.rows.length + ' rows: ' + good.length + ' ready, ' + bad.length + ' with problems.' + (p.skipped ? ' The example row was skipped.' : '')),
     bad.length ? h('div', { class: 'banner', text: bad.length + ' rows have problems (red). Fix them in Excel and upload again, or continue with only the ' + good.length + ' good rows.' }) : h('div', { class: 'banner ok', text: 'All rows passed the checks.' }),
+    p.type === 'stockcount' ? stockNote(good) : null,
     rowsTable(p.type, p.rows),
     p.rows.length > 400 ? h('p', { class: 'muted small', text: 'Showing the first 400 rows.' }) : null,
     h('div', { class: 'row' },
@@ -5137,7 +5347,11 @@ function renderManual(v) {
     var el, l = listOf(c);
     if (l) { el = h('select', null, [h('option', { value: '', text: c.req ? 'Choose…' : '—' })].concat(l.map(function (x) { return h('option', { value: x, text: x }); }))); }
     else if ((c.k === 'customer' || c.k === 'supplier') && G[c.k === 'customer' ? 'sales' : 'purchases']) { var src = c.k === 'customer' ? G.sales.customers() : G.purchases.suppliers(); el = h('select', null, [h('option', { value: '', text: 'Choose…' })].concat(src.map(function (x) { return h('option', { value: x.name, text: x.name }); }))); }
-    else el = h('input', { type: c.t === 'num' ? 'number' : c.t === 'date' ? 'date' : 'text', step: c.t === 'num' ? 'any' : null, value: c.t === 'date' ? today() : '' });
+    else if (type === 'expenses' && c.k === 'account') el = h('select', null, [h('option', { value: '', text: 'Choose…' })].concat(accNames().map(function (x) { return h('option', { value: x, text: x }); })));
+    else if (type === 'attendance' && c.k === 'emp') el = h('select', null, [h('option', { value: '', text: 'Choose…' })].concat(((G.hr && G.hr.employees()) || []).filter(function (e) { return e.status !== 'Left'; }).map(function (e) { return h('option', { value: e.no, text: e.no + ' · ' + e.name }); })));
+    else if (type === 'smoves' && c.k === 'code') el = h('select', null, [h('option', { value: '', text: 'Choose…' })].concat(((G.supply && G.supply.items()) || []).map(function (i) { return h('option', { value: i.code, text: i.code + ' · ' + i.name }); })));
+    else el = h('input', { type: c.t === 'num' ? 'number' : c.t === 'date' ? 'date' : c.t === 'month' ? 'month' : 'text', step: c.t === 'num' ? 'any' : null, value: c.t === 'date' ? today() : '' });
+    if (c.n) el.title = c.n;
     fields[c.k] = el; return U.lab(c.h + (c.req ? ' *' : ''), el);
   }));
   var batch = ui.batch && ui.batch.type === type ? ui.batch.rows : [];
@@ -5155,7 +5369,78 @@ function renderManual(v) {
         h('button', { class: canPost() ? null : 'primary', disabled: !db(), onclick: function () { sendForReview(type, batch, 'Manual entry').then(function () { ui.batch = null; U.rerender(); }); } }, 'Send to Manager for review'),
         h('button', { onclick: function () { ui.batch = null; U.rerender(); } }, 'Clear list'))) : null));
 }
-G.imports = { templates: T, download: download };
+
+/* ---------- "Excel template for this page" bar, shown on the working pages ---------- */
+function bar(tab) {
+  var ks = (PAGE[tab] || []).filter(function (k) { return T[k]; }); if (!ks.length || G.level('entry') < 1) return null;
+  var open = false; try { open = localStorage.getItem('gh-tplbar') === '1'; } catch (e) {}
+  var d = h('details', { class: 'tplbar', id: 'tplbar-' + tab }); if (open) d.open = true;
+  d.addEventListener('toggle', function () { try { localStorage.setItem('gh-tplbar', d.open ? '1' : '0'); } catch (e) {} });
+  var L = G.level('entry');
+  add(d, h('summary', null, h('b', { text: 'Excel template for this page' }), h('span', { class: 'muted small', text: ' · ' + ks.map(function (k) { return T[k].title; }).join(' · ') })));
+  ks.forEach(function (k) {
+    var t = T[k], fi = h('input', { type: 'file', accept: '.xlsx,.xls,.csv', hidden: true, 'aria-label': 'Upload filled ' + t.title });
+    fi.addEventListener('change', function () { if (fi.files[0]) { ui.type = null; parseFile(fi.files[0], true); } fi.value = ''; });
+    add(d, h('div', { class: 'tplrow' },
+      h('div', { class: 'tplrow-t' }, h('b', { text: t.title }), h('span', { class: 'muted small', text: 'Filled by ' + t.who.toLowerCase() + '. Feeds ' + t.fills.charAt(0).toLowerCase() + t.fills.slice(1) + '.' })),
+      h('div', { class: 'tplrow-b' },
+        h('button', { class: 'primary', onclick: function () { download(k, 'gen'); } }, '↓ Blank template'),
+        h('button', { onclick: function () { download(k, 'gh'); } }, '↓ Filled example'),
+        L >= 2 ? h('button', { onclick: function () { fi.click(); } }, '↑ Upload filled file') : null,
+        L >= 2 ? h('button', { class: 'linkbtn', onclick: function () { ui.manual = k; ui.batch = null; if (window.GHApp) window.GHApp.goTab('manual'); } }, 'Type it in') : null, fi)));
+  });
+  add(d, h('p', { class: 'muted small', text: 'Every row is checked before it is saved. Uploads by Staff go to a Manager for review. All templates and the setup order are in Data entry › Excel templates & upload.' }));
+  return d;
+}
+G.afterTab = function (tab, v) {
+  if (!v) return; [].forEach.call(v.querySelectorAll('.tplbar'), function (x) { x.remove(); });
+  var b = bar(tab); if (!b) return;
+  var head = tab === 'grader' ? null : v.querySelector('.sec-h');
+  if (head) head.parentNode.insertBefore(b, head.nextSibling); else v.insertBefore(b, v.firstChild);
+};
+
+/* ---------- Setup guide: which template to fill first, with progress ---------- */
+function counts() {
+  var c = {}, P = window.GHPlant, GR = window.GHGrader;
+  c.targets = 0; c.production = 0; c.dispatch = ((P && P.dispatches && P.dispatches()) || []).length;
+  try { var bal = P && P.latest ? P.latest() : null; c.production = bal ? 1 : 0; } catch (e) {}
+  c.stockcount = GR && GR.lots ? GR.lots().length : 0;
+  c.lab = GR && GR.labDocs ? Object.keys(GR.labDocs()).length : 0;
+  c.customers = ((G.sales && G.sales.customers()) || []).length; c.suppliers = ((G.purchases && G.purchases.suppliers()) || []).length;
+  c.employees = ((G.hr && G.hr.employees()) || []).length; c.items = ((G.supply && G.supply.items()) || []).length;
+  c.accounts = ((G.fin && G.fin.accounts()) || []).length;
+  return c;
+}
+var STEPS = [
+  { t: 'Company, currency and lists', d: 'Company name, site, currency, and your own products, grades, departments, stores and cost centres. Everything else picks from these lists.', go: 'lists', go2: 'company', k: null },
+  { t: 'Customers and suppliers', d: 'Needed before invoices, receipts, bills and payments.', tpls: ['customers', 'suppliers'], k: ['customers', 'suppliers'] },
+  { t: 'Bank and cash accounts', d: 'Add each bank account and petty cash box with its currency. Needed before expenses.', go: 'accounts', k: ['accounts'] },
+  { t: 'Employees', d: 'The staff register. Needed before attendance, leave and payroll.', tpls: ['employees'], k: ['employees'] },
+  { t: 'Store items and opening store stock', d: 'Item list first, then one Stock count row per item for the opening balance.', tpls: ['items', 'smoves'], k: ['items'] },
+  { t: 'Opening product stock and lab results', d: 'Count every bag or lot in the yard, then add the lab results you already have.', tpls: ['stockcount', 'lab'], k: ['stockcount'] },
+  { t: 'Monthly plan and targets', d: 'Running hours, tonnes and grades you plan for each month.', tpls: ['targets'] },
+  { t: 'Daily from now on', d: 'Each shift: production and downtime. Each day: dispatches, lab results, attendance, store movements, expenses. Each sale or purchase: invoices, receipts, bills, payments.', tpls: ['production', 'downtime', 'dispatch', 'lab', 'qchange', 'attendance', 'smoves', 'expenses', 'invoices', 'receipts', 'bills', 'payments'] }
+];
+function guideCard() {
+  var c = counts();
+  var steps = STEPS.map(function (st, i) {
+    var done = st.k ? st.k.every(function (k) { return c[k] > 0; }) : null;
+    return h('li', { class: 'guide-step' + (done ? ' done' : '') },
+      h('div', null, h('b', { text: st.t }), done ? h('span', { class: 'chip good', text: '✓ started' }) : null),
+      h('p', { class: 'muted small', text: st.d }),
+      h('div', { class: 'row' }, (st.tpls || []).map(function (k) { return h('button', { class: 'linkbtn', title: 'Download the blank ' + T[k].title + ' template', onclick: function () { download(k, 'gen'); } }, '↓ ' + T[k].title); }),
+        st.go ? h('button', { class: 'linkbtn', onclick: function () { if (window.GHApp) window.GHApp.goTab(st.go); } }, 'Open ' + (G.TABS.filter(function (x) { return x.id === st.go; })[0] || { label: st.go }).label) : null,
+        st.go2 ? h('button', { class: 'linkbtn', onclick: function () { if (window.GHApp) window.GHApp.goTab(st.go2); } }, 'Open ' + (G.TABS.filter(function (x) { return x.id === st.go2; })[0] || { label: st.go2 }).label) : null));
+  });
+  var open = true; try { open = localStorage.getItem('gh-guide') !== '0'; } catch (e) {}
+  var d = h('details', { class: 'card guide' }); if (open) d.open = true;
+  d.addEventListener('toggle', function () { try { localStorage.setItem('gh-guide', d.open ? '1' : '0'); } catch (e) {} });
+  add(d, h('summary', null, h('b', { text: 'Setting up a new company? Fill the templates in this order' })),
+    h('p', { class: 'muted small', text: 'Each template has an Instructions sheet (what every column means, which are required) and a Lists sheet (allowed values). "Blank template" has one example row to overwrite; "Filled example" shows a realistic row. The example row is skipped on upload.' }),
+    h('ol', { class: 'guide-list' }, steps));
+  return d;
+}
+G.imports = { templates: T, download: download, bar: bar };
 })();
 
 </script>
@@ -7825,6 +8110,7 @@ function renderAll() {
   renderControls();
   try {
     if (ui.tab === 'dash') renderDash(); else if (ui.tab === 'report') renderReport(); else if (ui.tab === 'trend') renderTrend(); else if (ui.tab === 'daily') renderDaily(); else if (ui.tab === 'stock') renderStock(); else if (ui.tab === 'recon') renderRecon(); else if (ui.tab === 'grader') { if (window.GHGrader) window.GHGrader.rerender(); } else if (GHX.isExt(ui.tab)) GHX.render(ui.tab); else renderData();
+    if (GHX.afterTab && !GHX.isExt(ui.tab)) { try { GHX.afterTab(ui.tab, $('v-' + ui.tab)); } catch (e2) { console.error(e2); } }
     applyHighlight();
     if (keepFocus) GHX.focusRestore(keepFocus);
   } catch (e) { console.error(e); var v = $('v-' + ui.tab); v.appendChild(h('div', { class: 'banner', text: 'Something went wrong drawing this view: ' + e.message })); }
@@ -7843,7 +8129,7 @@ try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change
 var rz = null; window.addEventListener('resize', function () { clearTimeout(rz); rz = setTimeout(function () { Object.keys(charts).forEach(function (k) { charts[k].resize(); }); }, 150); });
 
 function plantLatest() { var ms = monthsAvailable().filter(function (x) { return S.months[x] || S.history[x]; }).sort(); return ms.length ? ms[ms.length - 1] : null; }
-window.GHPlant = { latest: plantLatest, balance: function (m) {
+window.GHPlant = { dispatches: function () { return S.dispatches; }, latest: plantLatest, balance: function (m) {
   function one(mm) { try { if (!S.months[mm] && !S.history[mm]) return null; var r = calc(mm); if (!r || !r.milled) return null; return { feed: r.milled, prod: r.dryT || 0, dump: r.milled - (r.dryT || 0), wet: r.wetT || 0, runHrs: r.runHrs || 0 }; } catch (e) { return null; } }
   var fy = fyOf(m), acc = null;
   monthsAvailable().filter(function (x) { return fyOf(x) === fy && x <= m; }).forEach(function (x) { var o = one(x); if (o) { acc = acc || { feed: 0, prod: 0, dump: 0, wet: 0, runHrs: 0 }; acc.feed += o.feed; acc.prod += o.prod; acc.dump += o.dump; acc.wet += o.wet; acc.runHrs += o.runHrs; } });
