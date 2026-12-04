@@ -4947,6 +4947,10 @@ T.lab.cols = [{ k: 'ref', h: 'Bag / lot ref', req: 1, t: 'text', gx: 'GH+50/151'
   { k: 'analyst', h: 'Analyst', t: 'text', gx: '', ex: '' }, { k: 'labName', h: 'Laboratory', t: 'text', gx: 'Site lab', ex: 'Site lab' }];
 T.lab.fills = 'Lab & quality, stock by quality (LOI), quality bands, certificates of analysis'; T.lab.tab = 'labres';
 var ORDER = ['targets', 'production', 'downtime', 'dispatch', 'stockcount', 'lab', 'qchange', 'customers', 'suppliers', 'invoices', 'receipts', 'bills', 'payments', 'expenses', 'employees', 'attendance', 'items', 'smoves'];
+/* Process data = what happens at the site and plant; Management data = people, customers, suppliers, money and stores. */
+var PROC = ['targets', 'production', 'downtime', 'dispatch', 'stockcount', 'lab', 'qchange'];
+var MGMT = ['customers', 'suppliers', 'invoices', 'receipts', 'bills', 'payments', 'expenses', 'employees', 'attendance', 'items', 'smoves'];
+function entryTab(k) { return PROC.indexOf(k) >= 0 ? 'manual' : 'mgmtdata'; }
 /* Which templates show on which page (the "Excel template for this page" bar). */
 var PAGE = { data: ['production', 'downtime', 'targets', 'dispatch'], daily: ['production', 'downtime'], stock: ['dispatch', 'stockcount'], grader: ['stockcount', 'lab', 'qchange'],
   labres: ['lab', 'stockcount'], qchange: ['qchange', 'lab'], customers: ['customers'], sdocs: ['invoices'], receipts: ['receipts'], suppliers: ['suppliers'], pdocs: ['bills'], payments: ['payments'],
@@ -4957,7 +4961,8 @@ var S = { imports: [] };
 var ui = { type: null, parsed: null, review: null, manual: null, file: '' };
 G.registerGroup({ id: 'entry', label: 'Data entry' }, 'inv');
 G.registerTab({ id: 'entry', label: 'Excel templates & upload', group: 'entry', def: { admin: 3, director: 1, pm: 3, manager: 3, staff: 2 } }, renderEntry);
-G.registerTab({ id: 'manual', label: 'Process data', group: 'entry', def: { admin: 3, director: 0, pm: 3, manager: 3, staff: 2 } }, renderManual);
+G.registerTab({ id: 'manual', label: 'Process data', group: 'entry', def: { admin: 3, director: 0, pm: 3, manager: 3, staff: 2 } }, function (v) { renderManual(v, 'proc'); });
+G.registerTab({ id: 'mgmtdata', label: 'Management data', group: 'entry', def: { admin: 3, director: 0, pm: 3, manager: 3, staff: 2 } }, function (v) { renderManual(v, 'mgmt'); });
 G.onData('imports', function (d) { S.imports = d.sort(function (a, b) { return (b.at || '') < (a.at || '') ? -1 : 1; }); }, function (r) { return r.orderBy('at', 'desc').limit(200); });
 
 function X() { return G.state(); }
@@ -5281,7 +5286,7 @@ function renderEntry(v) {
     add(grid, h('div', { class: 'card tpl' }, h('h3', { text: t.title }), h('p', { class: 'note', text: 'Filled by: ' + t.who + '. Feeds: ' + t.fills + '.' }),
       t.gh ? h('p', { class: 'note', text: t.gh }) : null,
       h('div', { class: 'row' }, h('button', { class: 'primary', onclick: function () { download(k, 'gen'); } }, '↓ Blank template'), h('button', { onclick: function () { download(k, 'gh'); } }, '↓ Filled example'),
-        L >= 2 ? h('button', { class: 'linkbtn', onclick: function () { ui.manual = k; if (window.GHApp) window.GHApp.goTab('manual'); } }, 'Process data') : null)));
+        L >= 2 ? h('button', { class: 'linkbtn', onclick: function () { ui.manual = k; if (window.GHApp) window.GHApp.goTab(entryTab(k)); } }, PROC.indexOf(k) >= 0 ? 'Process data' : 'Management data') : null)));
   });
   add(v, h('div', { class: 'sec' }, h('h3', { class: 'subh', text: 'Templates' }), h('p', { class: 'muted small', text: 'Blank template: the columns, an Instructions sheet and a Lists sheet, with one example row to overwrite. Filled example: the same template with a realistic row, to show what goes where. Both upload the same way, and every template is also on its own page under "Excel template for this page".' }), grid));
   if (S.imports.length) add(v, h('div', { class: 'sec' }, h('h3', { class: 'subh', text: 'Upload history' }),
@@ -5338,10 +5343,10 @@ function renderReview(v) {
       h('button', { onclick: function () { if (!note.value.trim()) { U.toast('Add a note saying what to fix.'); return; } db().doc('imports/' + imp.id).update({ status: 'rejected', note: note.value.trim(), postedBy: X().id, postedAt: U.nowIso() }).then(function () { G.audit('Upload rejected', T[imp.type].title + ' · ' + imp.file, note.value.trim()); return decide('rejected'); }).then(function () { ui.review = null; U.rerender(); }).catch(fail); } }, 'Reject')) : null,
     h('div', { class: 'row' }, h('button', { onclick: function () { ui.review = null; U.rerender(); } }, '← Back'))));
 }
-function renderManual(v) {
+function renderManual(v, set) {
   U.offlineNote(v);
-  var type = ui.manual || 'production', t = T[type];
-  var picker = h('select', { 'aria-label': 'What to enter', onchange: function (e) { ui.manual = e.target.value; U.rerender(); } }, ORDER.map(function (k) { return h('option', { value: k, selected: k === type ? true : null, text: T[k].title }); }));
+  var list = set === 'mgmt' ? MGMT : PROC, type = list.indexOf(ui.manual) >= 0 ? ui.manual : list[0], t = T[type];
+  var picker = h('select', { 'aria-label': 'What to enter', onchange: function (e) { ui.manual = e.target.value; U.rerender(); } }, list.map(function (k) { return h('option', { value: k, selected: k === type ? true : null, text: T[k].title }); }));
   var fields = {};
   var form = h('div', { class: 'formgrid' }, t.cols.map(function (c) {
     var el, l = listOf(c);
@@ -5355,7 +5360,7 @@ function renderManual(v) {
     fields[c.k] = el; return U.lab(c.h + (c.req ? ' *' : ''), el);
   }));
   var batch = ui.batch && ui.batch.type === type ? ui.batch.rows : [];
-  add(v, h('div', { class: 'sec' }, U.secHead('Process data', 'Type records one at a time, with the same checks as the Excel upload. Add several, then save them together' + (canPost() ? '.' : ' and send them to the Manager for review.')),
+  add(v, h('div', { class: 'sec' }, U.secHead(set === 'mgmt' ? 'Management data' : 'Process data', (set === 'mgmt' ? 'Customers, suppliers, sales, purchases, money, staff and stores. ' : 'What happens at the site and plant: targets, production, downtime, dispatches, stock and lab. ') + 'Type records one at a time, with the same checks as the Excel upload. Add several, then save them together' + (canPost() ? '.' : ' and send them to the Manager for review.')),
     h('div', { class: 'row' }, U.lab('What are you entering?', picker), h('span', { class: 'muted small', text: 'Feeds: ' + t.fills })),
     h('div', { class: 'card' }, form, h('div', { class: 'row' }, h('button', { class: 'primary', onclick: function () {
       var raw = {}; Object.keys(fields).forEach(function (k) { raw[k] = fields[k].value; });
@@ -5387,7 +5392,7 @@ function bar(tab) {
         h('button', { class: 'primary', onclick: function () { download(k, 'gen'); } }, '↓ Blank template'),
         h('button', { onclick: function () { download(k, 'gh'); } }, '↓ Filled example'),
         L >= 2 ? h('button', { onclick: function () { fi.click(); } }, '↑ Upload filled file') : null,
-        L >= 2 ? h('button', { class: 'linkbtn', onclick: function () { ui.manual = k; ui.batch = null; if (window.GHApp) window.GHApp.goTab('manual'); } }, 'Type it in') : null, fi)));
+        L >= 2 ? h('button', { class: 'linkbtn', onclick: function () { ui.manual = k; ui.batch = null; if (window.GHApp) window.GHApp.goTab(entryTab(k)); } }, 'Type it in') : null, fi)));
   });
   add(d, h('p', { class: 'muted small', text: 'Every row is checked before it is saved. Uploads by Staff go to a Manager for review. All templates and the setup order are in Data entry › Excel templates & upload.' }));
   return d;
