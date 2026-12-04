@@ -5799,8 +5799,8 @@ function renderEntry(v, standalone) {
     var cur = ((S.reads[dIn.value] || {}).r) || {}, eq = equipList().filter(function (e) { return (e.area || e.cat) === area; }), ins = {};
     var rows = eq.map(function (e) { var x = cur[e.id] || [], o = ins[e.id] = {}; var mk = function (j, lab) { var inp = h('input', { type: 'number', step: 'any', value: x[j] == null ? '' : x[j], 'aria-label': e.name + ' ' + lab }); o[j] = inp; return inp; };
       return [e.name, n2(e.kw), mk(0, 'V'), mk(1, 'I'), mk(4, 'PF'), mk(2, 'kW'), mk(3, 'kVA')]; });
-    add(v, K.card('Daily component readings', 'Type V, I and PF; kW and kVA are worked out when left blank (V under 100 is read as kV).', h('div', { class: 'row' }, h('strong', { text: 'Area' }), K.select(ar.map(function (a) { return [a, a]; }), area, { 'aria-label': 'Area', onchange: function (e) { ui.area = e.target.value; U.rerender(); } }), dIn),
-      h('details', { style: 'margin:6px 0 10px' }, h('summary', { text: '+ Add a component to this list' }), quickAdd(area)),
+    add(v, K.card('Daily component readings', 'Type V, I and PF; kW and kVA are worked out when left blank (V under 100 is read as kV).', h('div', { class: 'row' }, h('strong', { text: 'Area' }), areaPick(ar, area), dIn),
+      h('details', { style: 'margin:6px 0 10px', open: ui.openAdd || !eq.length ? true : null }, h('summary', { text: '+ Add a component to this list' }), quickAdd(area)),
       h('div', { class: 'el-grid' }, K.table(['Component', 'Rated kW', 'V', 'I (A)', 'PF', 'kW', 'kVA'], rows, [1], { empty: 'No components in this area.' })),
       h('div', { class: 'row' }, K.btn('Save readings', function () {
         var r = Object.assign({}, cur), n = 0;
@@ -5838,11 +5838,20 @@ function settingsCard() {
     }, true, !can(3))));
 }
 /* quick add of one component (used under the readings grid); everything else can be filled later in Components */
+/* Area drop-down with "+ New area…": the name is saved to the company's area list and opened, ready for components */
+function areaPick(ar, area) {
+  var nw = h('input', { type: 'text', placeholder: 'New area name, e.g. Workshop', 'aria-label': 'New area name', style: 'display:none' }), ok = h('button', { type: 'button', class: 'primary', style: 'display:none' }, 'Add area');
+  var sel = K.select(ar.map(function (a) { return [a, a]; }).concat(can(2) ? [['__new', '+ New area…']] : []), area, { 'aria-label': 'Area', onchange: function (e) { if (e.target.value === '__new') { nw.style.display = ''; ok.style.display = ''; nw.focus(); return; } ui.area = e.target.value; U.rerender(); } });
+  var go = function () { var n = nw.value.trim(); if (!n) { nw.focus(); return; } var c = cfg(); if (areas().some(function (x) { return x.toLowerCase() === n.toLowerCase(); })) { ui.area = areas().filter(function (x) { return x.toLowerCase() === n.toLowerCase(); })[0]; U.rerender(); return; }
+    saveCfg({ areas: c.areas.concat([n]) }, 'Reading area added').then(function () { ui.area = n; ui.openAdd = true; U.toast('Area ' + n + ' added. Now add its components.'); U.rerender(); }).catch(K.fail); };
+  ok.addEventListener('click', go); nw.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); });
+  return h('span', { class: 'row', style: 'margin:0;gap:6px' }, sel, nw, ok);
+}
 function quickAdd(area0) {
   var f = K.form([{ k: 'name', label: 'Component', req: 1, ph: 'e.g. Ball mill motor' }, { k: 'area', label: 'Area (reading group)', req: 1, dl: areas(), def: area0 || '' }, { k: 'kw', label: 'Rated kW', t: 'num' }, { k: 'volt', label: 'Voltage', ph: '400' }, { k: 'phase', label: 'Phases', t: 'sel', opts: [['3', '3'], ['1', '1']] }, { k: 'cat', label: 'Category / section (optional)' }]);
   return h('div', null, f.el, h('div', { class: 'row' }, K.btn('Add component', function () { var r = f.read(); if (!r) return; var id = norm(r.name) || ('C' + Date.now()); if (S.equip[id]) id += '_' + Date.now().toString(36);
     if (!r.cat) r.cat = r.area; var c = cfg(); if (c.areas.indexOf(r.area) < 0) saveCfg({ areas: c.areas.concat([r.area]) });
-    db().doc('elec_equip/' + id).set(Object.assign({}, r, { at: U.nowIso() })).then(function () { G.audit('Component added', r.name); ui.area = r.area; U.toast('Added ' + r.name + ' to ' + r.area + '.'); U.rerender(); }).catch(K.fail); }, true, !can(2))));
+    db().doc('elec_equip/' + id).set(Object.assign({}, r, { at: U.nowIso() })).then(function () { G.audit('Component added', r.name); ui.area = r.area; ui.openAdd = false; U.toast('Added ' + r.name + ' to ' + r.area + '.'); U.rerender(); }).catch(K.fail); }, true, !can(2))));
 }
 function readFile(f) {
   if (!window.XLSX) { U.toast('The Excel reader is still loading.'); return; }
