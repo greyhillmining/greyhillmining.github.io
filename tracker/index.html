@@ -5725,8 +5725,18 @@ window.GHElec = { dash: dashData, mName: mName, parseBook: parseBook, isElecBook
 var G = window.GHX, U = G.util, h = U.h, add = U.add, K = G.kit;
 G.registerTab({ id: 'mech', label: 'Mechanical', group: 'eng', def: { admin: 3, director: 1, pm: 3, manager: 3, staff: 2 } }, render);
 var S = { tasks: [], equip: [] };
-G.onData('mech_task', function (d) { S.tasks = d; });
+G.onData('mech_task', function (d) { S.tasks = d.map(tidyTask); });
 G.onData('mech_equip', function (d) { S.equip = d; });
+G.onData('mech_config', function (d) { S.cfg = (d.filter(function (x) { return x.id === 'main'; })[0]) || null; });
+/* Lists each company can change under Mechanical › Settings & lists. These are only starting suggestions. */
+var DEF = { kinds: ['Greasing', 'Oil change', 'Lubrication check', 'Inspection', 'Cleaning', 'Filter change', 'Belt / chain check', 'Alignment / vibration check', 'General maintenance', 'Overhaul'],
+  freqs: [['Daily', 1], ['Weekly', 7], ['Every 2 weeks', 14], ['Monthly', 30], ['Quarterly', 91], ['Every 6 months', 182], ['Yearly', 365]],
+  prios: ['Critical', 'High', 'Normal', 'Low'], sections: [], lubes: [], people: [] };
+function cfg(k) { var c = S.cfg || {}; return c[k] && c[k].length ? c[k] : DEF[k]; }
+/* common spelling slips in plant sheets, fixed when shown, downloaded or next saved */
+var FIX = [[/\bgrezzly\b/gi, 'Grizzly'], [/\bscavanger\b/gi, 'Scavenger'], [/\bdicharge\b/gi, 'Discharge'], [/maintanance|maintainance|maintanence/gi, 'Maintenance'], [/\bcopressor/gi, 'Compressor'], [/\bducker\b/gi, 'Decker'], [/\bcondensor\b/gi, 'Condenser'], [/\bagitater\b/gi, 'Agitator'], [/\bguage\b/gi, 'Gauge']];
+function fix(s) { s = String(s == null ? '' : s); FIX.forEach(function (f) { s = s.replace(f[0], function (m) { var r = f[1]; return m === m.toLowerCase() ? r.toLowerCase() : r; }); }); return s; }
+function tidyTask(t) { ['equip', 'task', 'plan', 'section', 'remarks'].forEach(function (k) { if (t[k]) t[k] = fix(t[k]); }); if (!t.kind) t.kind = 'General maintenance'; return t; }
 var ui = { sub: 'sched', sec: '', st: '', q: '', done: null, edit: null, medit: null, mq: '', pend: null };
 
 function db() { return G.state().db; }
@@ -5736,14 +5746,14 @@ function addDays(d, n) { var x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getU
 function days(a, b) { return Math.round((new Date(b + 'T00:00:00Z') - new Date(a + 'T00:00:00Z')) / 864e5); }
 function norm(s) { return String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
 function title(s) { s = String(s || '').replace(/\s+/g, ' ').trim(); return s && s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s\-(\/&])([a-z])/g, function (m, a, b) { return a + b.toUpperCase(); }).replace(/\b(Cvb|Bc|Sc|Rf|Fn|Cm|Be|Sp|Cb)\b/g, function (m) { return m.toUpperCase(); }) : s; }
-function freqLabel(t) { if (t.everyHrs) return 'every ' + U.num(t.everyHrs, 0) + ' run h'; var d = t.everyDays; if (!d) return 'not set'; return d === 1 ? 'daily' : d === 7 ? 'weekly' : d === 14 ? 'every 2 weeks' : d >= 28 && d <= 31 ? 'monthly' : d >= 89 && d <= 92 ? 'quarterly' : d >= 180 && d <= 184 ? 'every 6 months' : d >= 364 && d <= 366 ? 'yearly' : 'every ' + d + ' days'; }
+function freqLabel(t) { if (t.everyHrs) return 'Every ' + U.num(t.everyHrs, 0) + ' run h'; var d = t.everyDays; if (!d) return 'Not set'; var f = cfg('freqs').filter(function (x) { return +x[1] === +d; })[0]; if (f) return f[0]; return d === 1 ? 'Daily' : d === 7 ? 'Weekly' : d === 14 ? 'Every 2 weeks' : d >= 28 && d <= 31 ? 'Monthly' : d >= 89 && d <= 92 ? 'Quarterly' : d >= 180 && d <= 184 ? 'Every 6 months' : d >= 364 && d <= 366 ? 'Yearly' : 'Every ' + d + ' days'; }
 function status(t) {
   if (t.dueHrs != null && t.runHrs != null && t.runHrs >= t.dueHrs) return ['bad', 'Overdue (hours)'];
   if (!t.next) return ['neutral', 'Not scheduled'];
   var n = days(today(), t.next); if (n < 0) return ['bad', 'Overdue ' + (-n) + ' d']; if (n <= 7) return ['warn', n === 0 ? 'Due today' : 'Due in ' + n + ' d']; return ['good', 'OK'];
 }
 function tasks() { return S.tasks.slice().sort(function (a, b) { return (a.section || '').localeCompare(b.section || '') || (a.sr || 999) - (b.sr || 999) || (a.equip || '').localeCompare(b.equip || ''); }); }
-function sections() { var o = {}; S.tasks.forEach(function (t) { if (t.section) o[t.section] = 1; }); S.equip.forEach(function (e) { if (e.area) o[e.area] = 1; }); return Object.keys(o).sort(); }
+function sections() { var o = {}; cfg('sections').forEach(function (s) { o[s] = 1; }); S.tasks.forEach(function (t) { if (t.section) o[t.section] = 1; }); S.equip.forEach(function (e) { if (e.area) o[e.area] = 1; }); return Object.keys(o).sort(); }
 function chip(st) { return h('span', { class: 'chip ' + st[0], text: st[1] }); }
 
 /* ================= sheet parser =================
@@ -5764,13 +5774,15 @@ function sectionFrom(t, sheet) {
 }
 function parseSheet(ws, sheet, file) {
   var R = XLSX.utils.decode_range(ws['!ref'] || 'A1:A1'), hr = -1;
-  for (var r = 0; r <= Math.min(R.e.r, 10) && hr < 0; r++) for (var c = 0; c <= R.e.c; c++) if (/EQUIPMENT NAME/i.test(txt(g(ws, r, c)))) { hr = r; break; }
+  for (var r = 0; r <= Math.min(R.e.r, 10) && hr < 0; r++) if (isHead(ws, r, R)) hr = r;
   if (hr < 0) return null;
   var head = ''; for (var r0 = 0; r0 < hr && !head; r0++) for (var c0 = 0; c0 <= R.e.c; c0++) { var tt = txt(g(ws, r0, c0)); if (tt) { head = tt; break; } }
   var col = {}, pairs = [], open = null;
   for (var c1 = 0; c1 <= R.e.c; c1++) {
     var H = txt(g(ws, hr, c1)).toUpperCase(); if (!H) continue;
-    if (/^S[IL]\.?\s*NO/.test(H)) col.sr = c1; else if (/EQUIPMENT NO|TAG/.test(H)) col.eqNo = c1; else if (/EQUIPMENT NAME/.test(H)) col.equip = c1; else if (/^SECTION|^AREA/.test(H)) col.section = c1;
+    if (/JOB TYPE|^TYPE/.test(H)) col.kind = c1; else if (/^FREQ/.test(H)) col.freq = c1; else if (/EVERY.*HOUR|HOURS? INTERVAL/.test(H)) col.everyHrs = c1; else if (/LUBRICANT|OIL TYPE|GREASE TYPE/.test(H)) col.lube = c1;
+    else if (/^QTY|QUANTITY/.test(H)) col.qty = c1; else if (/RESPONSIBLE|ASSIGNED/.test(H)) col.resp = c1; else if (/PRIORITY|CRITICAL/.test(H)) col.prio = c1;
+    else if (/^S[IL]\.?\s*NO/.test(H)) col.sr = c1; else if (/EQUIPMENT NO|TAG/.test(H)) col.eqNo = c1; else if (/EQUIPMENT NAME/.test(H)) col.equip = c1; else if (/^SECTION|^AREA/.test(H)) col.section = c1;
     else if (/^MAKE|MODEL/.test(H)) col.make = c1; else if (/DESCRIPTION|ACTIVITY|TASK/.test(H)) col.task = c1; else if (/DUE RUNNING|DUE HOURS/.test(H)) col.dueHrs = c1; else if (/RUNNING HOURS|RUN HOURS/.test(H)) col.runHrs = c1; else if (/REMARK|NOTE/.test(H)) col.remarks = c1;
     else if (/DUE|NEXT/.test(H)) { pairs.push([open, c1]); open = null; }
     else if (/DATE|CHA[IN]*NG|CHANGED|DONE|LAST|MAINTENANCE/.test(H)) { if (open !== null) pairs.push([open, null]); open = c1; }
@@ -5790,18 +5802,24 @@ function parseSheet(ws, sheet, file) {
     var section = sec;
     var hist = [], last = null, next = null;
     pairs.forEach(function (p) { var d = p[0] != null ? iso(g(ws, r2, p[0])) : null, n = p[1] != null ? iso(g(ws, r2, p[1])) : null; if (d) hist.push({ date: d, due: n || null, src: file }); if (d && (!last || d >= last)) { last = d; next = n || null; } else if (!d && n && !next) next = n; });
-    var ev = every; if (!ev) { var pp = hist.filter(function (x) { return x.due; })[0]; if (pp) ev = days(pp.date, pp.due); }
+    var ev = every; if (col.freq != null) { var fv = g(ws, r2, col.freq), fn = num(fv); if (fn) ev = fn; else if (fv) { var fl = txt(fv).toLowerCase(), hit = cfg('freqs').filter(function (x) { return String(x[0]).toLowerCase() === fl; })[0]; ev = hit ? +hit[1] : (freqFrom(txt(fv)) || ev); } }
+    if (!ev) { var pp = hist.filter(function (x) { return x.due; })[0]; if (pp) ev = days(pp.date, pp.due); }
     if (last && !next && ev) next = addDays(last, ev);
     var runHrs = col.runHrs != null ? num(g(ws, r2, col.runHrs)) : null, dueHrs = col.dueHrs != null ? num(g(ws, r2, col.dueHrs)) : null;
     var t = { plan: plan, section: section, kind: kind, sr: col.sr != null ? num(g(ws, r2, col.sr)) : null, eqNo: curNo || '', equip: title(curEq), task: taskCell || kind, make: col.make != null ? title(txt(g(ws, r2, col.make))) : '',
-      everyDays: ev || null, everyHrs: runHrs != null && dueHrs != null && dueHrs > runHrs ? dueHrs - runHrs : null, runHrs: runHrs, dueHrs: dueHrs, last: last, next: next, history: hist, remarks: col.remarks != null ? txt(g(ws, r2, col.remarks)) : '', file: file, sheet: sheet };
-    var id = taskId(t); if (seen[id]) { id += '_' + r2; } seen[id] = 1; t.id = id; out.push(t);
+      everyDays: ev || null, everyHrs: col.everyHrs != null && num(g(ws, r2, col.everyHrs)) ? num(g(ws, r2, col.everyHrs)) : runHrs != null && dueHrs != null && dueHrs > runHrs ? dueHrs - runHrs : null, runHrs: runHrs, dueHrs: dueHrs, last: last, next: next, history: hist, remarks: col.remarks != null ? txt(g(ws, r2, col.remarks)) : '', file: file, sheet: sheet };
+    if (col.kind != null && txt(g(ws, r2, col.kind))) t.kind = txt(g(ws, r2, col.kind)); if (!taskCell && t.kind) t.task = t.kind;
+    if (col.lube != null) t.lube = txt(g(ws, r2, col.lube)); if (col.qty != null) t.qty = txt(g(ws, r2, col.qty)); if (col.resp != null) t.resp = txt(g(ws, r2, col.resp)); if (col.prio != null) t.prio = title(txt(g(ws, r2, col.prio))) || '';
+    if (t.everyHrs && t.runHrs != null && t.dueHrs == null) t.dueHrs = t.runHrs + t.everyHrs;
+    var id = taskId(t); if (seen[id]) { id += '_' + r2; } seen[id] = 1; t.id = id; out.push(tidyTask(t)); /* id from the sheet's own spelling, so uploading it again matches */
   }
   return out;
 }
 function taskId(t) { return ('T' + norm(t.section).slice(0, 18) + '_' + norm(t.eqNo || t.equip).slice(0, 26) + '_' + norm(t.task).slice(0, 24)).slice(0, 80); }
 function parseBook(wb, file) { var all = []; wb.SheetNames.forEach(function (sn) { var x = parseSheet(wb.Sheets[sn], sn, file); if (x) all = all.concat(x); }); return all; }
-function isMechBook(wb) { return wb.SheetNames.some(function (sn) { var ws = wb.Sheets[sn], R = XLSX.utils.decode_range(ws['!ref'] || 'A1:A1'); for (var r = 0; r <= Math.min(R.e.r, 10); r++) for (var c = 0; c <= R.e.c; c++) if (/EQUIPMENT NAME/i.test(txt(g(ws, r, c)))) return true; return false; }); }
+/* a header row has an EQUIPMENT NAME cell and at least two other column titles (so a help sheet is not read as a plan) */
+function isHead(ws, r, R) { var n = 0, eq = false; for (var c = 0; c <= R.e.c; c++) { var t = txt(g(ws, r, c)); if (!t) continue; n++; if (/^EQUIPMENT NAME/i.test(t)) eq = true; } return eq && n >= 3; }
+function isMechBook(wb) { return wb.SheetNames.some(function (sn) { var ws = wb.Sheets[sn], R = XLSX.utils.decode_range(ws['!ref'] || 'A1:A1'); for (var r = 0; r <= Math.min(R.e.r, 10); r++) if (isHead(ws, r, R)) return true; return false; }); }
 function readFiles(fl) {
   if (!window.XLSX) { U.toast('The Excel reader is still loading.'); return; }
   var files = Array.prototype.slice.call(fl || []), out = [], bad = [];
@@ -5824,10 +5842,10 @@ function savePending() {
 /* ================= views ================= */
 function render(v) {
   U.offlineNote(v);
-  var items = [['sched', 'Maintenance schedule'], ['over', 'Overview'], ['reg', 'Equipment register'], ['entry', 'Enter data']];
+  var items = [['sched', 'Maintenance schedule'], ['over', 'Overview'], ['reg', 'Equipment register'], ['entry', 'Enter data'], ['set', 'Settings & lists']];
   add(v, h('div', { class: 'sec' }, U.secHead('Mechanical', 'Greasing, oil changes and routine checks for every machine, with due dates, plus the mechanical equipment register.'),
     h('div', { class: 'el-nav', role: 'group', 'aria-label': 'Mechanical sections' }, items.map(function (it) { return h('button', { type: 'button', 'aria-pressed': ui.sub === it[0] ? 'true' : 'false', onclick: function () { ui.sub = it[0]; U.rerender(); } }, it[1]); }))));
-  ({ sched: vSched, over: vOver, reg: vReg, entry: vEntry })[ui.sub](v);
+  ({ sched: vSched, over: vOver, reg: vReg, entry: vEntry, set: vSet })[ui.sub](v);
 }
 function counts(list) { var o = { bad: 0, warn: 0, good: 0, neutral: 0 }; list.forEach(function (t) { o[status(t)[0]]++; }); return o; }
 function vOver(v) {
@@ -5839,7 +5857,7 @@ function vOver(v) {
 }
 function vSched(v) {
   var all = tasks(), q = norm(ui.q), secs = sections();
-  var list = all.filter(function (t) { return (!ui.sec || t.section === ui.sec) && (!ui.st || status(t)[0] === ui.st) && (!q || norm(t.equip + t.task + t.eqNo + t.plan + t.make).indexOf(q) >= 0); });
+  var list = all.filter(function (t) { return (!ui.sec || t.section === ui.sec) && (!ui.st || status(t)[0] === ui.st) && (!q || norm(t.equip + t.task + t.eqNo + t.plan + t.make + (t.kind || '') + (t.resp || '') + (t.lube || '')).indexOf(q) >= 0); });
   var c = counts(all);
   add(v, h('div', { class: 'tiles' }, U.tile('Overdue', String(c.bad), ''), U.tile('Due in 7 days', String(c.warn), ''), U.tile('OK', String(c.good), ''), U.tile('Not scheduled', String(c.neutral), 'Mark done once to start the cycle')));
   if (ui.done) add(v, doneForm(ui.done));
@@ -5850,13 +5868,14 @@ function vSched(v) {
     K.select([['', 'All sections']].concat(secs.map(function (s) { return [s, s]; })), ui.sec, { 'aria-label': 'Section', onchange: function (e) { ui.sec = e.target.value; U.rerender(); } }),
     K.select([['', 'Any status'], ['bad', 'Overdue'], ['warn', 'Due in 7 days'], ['good', 'OK'], ['neutral', 'Not scheduled']], ui.st, { 'aria-label': 'Status', onchange: function (e) { ui.st = e.target.value; U.rerender(); } }),
     can(2) ? K.btn('+ Add task', function () { ui.edit = { _new: true, section: ui.sec || '' }; ui.done = null; U.rerender(); }, true) : null,
-    K.btn('Download (Excel)', function () { K.xlsx('Mechanical-maintenance.xlsx', { Schedule: all.map(function (t) { return { Section: t.section, Schedule: t.plan || '', 'Equipment no': t.eqNo || '', Machine: t.equip, Job: t.task, Make: t.make || '', Frequency: freqLabel(t), 'Last done': t.last || '', 'Next due': t.next || '', 'Running hours': t.runHrs, 'Due at hours': t.dueHrs, Status: status(t)[1], Remarks: t.remarks || '' }; }), History: [].concat.apply([], all.map(function (t) { return (t.history || []).map(function (x) { return { Section: t.section, Machine: t.equip, Job: t.task, Done: x.date, 'Due then': x.due || '', By: x.byName || '', 'Run hours': x.hrs == null ? '' : x.hrs, Note: x.note || '' }; }); })) }); })));
+    K.btn('Work orders (due 7 days)', function () { workOrders(all); }),
+    K.btn('Download plan (Excel)', function () { planBook(all, 'Maintenance-plan.xlsx', { History: [].concat.apply([], all.map(function (t) { return (t.history || []).map(function (x) { return { Section: t.section, Machine: t.equip, Job: t.task, Done: x.date, 'Due then': x.due || '', By: x.byName || '', 'Run hours': x.hrs == null ? '' : x.hrs, Note: x.note || '' }; }); })) }); })));
   if (!list.length) { add(v, h('p', { class: 'note', text: all.length ? 'No task matches the filter.' : 'No maintenance schedules yet. Upload the sheets under Enter data, or add tasks one by one.' })); return; }
   Object.keys(groups).sort().forEach(function (s) {
     var L = groups[s], cc = counts(L);
     add(v, K.card(s + ' (' + L.length + ')', (cc.bad ? cc.bad + ' overdue · ' : '') + (cc.warn ? cc.warn + ' due within 7 days · ' : '') + Array.from(new Set(L.map(function (t) { return t.plan; }).filter(Boolean))).join(' · '),
-      K.table(['Tag', 'Machine', 'Job', 'Make', 'Frequency', 'Last done', 'Next due', 'Status', ''], L.map(function (t) {
-        return [t.eqNo || '', t.equip, t.task, t.make || '', freqLabel(t) + (t.everyHrs && t.runHrs != null ? ' · at ' + U.num(t.runHrs, 0) + '/' + U.num(t.dueHrs, 0) + ' h' : ''), t.last || '—', t.next || '—', chip(status(t)),
+      K.table(['Tag', 'Machine', 'Task', 'Type', 'Frequency', 'Lubricant', 'Responsible', 'Last done', 'Next due', 'Status', ''], L.map(function (t) {
+        return [t.eqNo || '', h('span', null, t.equip, t.prio === 'Critical' || t.prio === 'High' ? h('span', { class: 'chip ' + (t.prio === 'Critical' ? 'bad' : 'warn'), style: 'margin-left:6px', text: t.prio }) : null), t.task, t.kind || '', freqLabel(t) + (t.everyHrs && t.runHrs != null ? ' · at ' + U.num(t.runHrs, 0) + ' / ' + U.num(t.dueHrs, 0) + ' h' : ''), [t.lube, t.qty].filter(Boolean).join(' · '), t.resp || '', t.last || '—', t.next || '—', chip(status(t)),
           can(2) ? h('span', { style: 'white-space:nowrap;display:inline-flex;gap:14px' }, h('button', { class: 'linkbtn', onclick: function () { ui.done = t; ui.edit = null; U.rerender(); window.scrollTo(0, 0); } }, 'Mark done'), h('button', { class: 'linkbtn', onclick: function () { ui.edit = t; ui.done = null; U.rerender(); window.scrollTo(0, 0); } }, 'Edit')) : ''];
       }), []), can(3) ? h('div', { class: 'row' }, h('button', { class: 'linkbtn', onclick: function (e) { if (e.target.dataset.sure !== '1') { e.target.dataset.sure = '1'; e.target.textContent = 'Click again to remove all ' + L.length + ' tasks in ' + s; return; }
         Promise.all(L.map(function (t) { return db().doc('mech_task/' + t.id).delete(); })).then(function () { G.audit('Maintenance section removed', s, L.length + ' tasks'); U.toast('Removed ' + s + '.'); }).catch(K.fail); } }, 'Remove this section')) : null));
@@ -5873,12 +5892,17 @@ function doneForm(t) {
     }, true), K.btn('Cancel', function () { ui.done = null; U.rerender(); })));
 }
 function taskForm(t) {
-  var f = K.form([{ k: 'section', label: 'Section', req: 1, dl: sections() }, { k: 'equip', label: 'Machine', req: 1 }, { k: 'eqNo', label: 'Equipment no / tag' }, { k: 'task', label: 'Job', req: 1, dl: ['Greasing', 'Oil change', 'Clean suction filter', 'Check oil level', 'Inspect and clean cooler', 'Belt check', 'General maintenance'] },
-    { k: 'make', label: 'Make' }, { k: 'everyDays', label: 'Repeat every (days)', t: 'num' }, { k: 'everyHrs', label: 'Or every (running hours)', t: 'num' }, { k: 'last', label: 'Last done', t: 'date' }, { k: 'next', label: 'Next due (blank = work out)', t: 'date' }, { k: 'runHrs', label: 'Running hours now', t: 'num' }, { k: 'remarks', label: 'Remarks' }], t._new ? { section: t.section } : t);
+  var eqs = {}; S.tasks.forEach(function (x) { eqs[x.equip] = 1; }); S.equip.forEach(function (e) { eqs[e.name] = 1; });
+  var fo = [['', 'Pick…']].concat(cfg('freqs').map(function (x) { return [String(x[1]), x[0] + ' (' + x[1] + ' d)']; })), fd = t.everyDays && cfg('freqs').some(function (x) { return +x[1] === +t.everyDays; }) ? String(t.everyDays) : '';
+  var f = K.form([{ k: 'section', label: 'Section / area', req: 1, dl: sections() }, { k: 'equip', label: 'Machine (equipment name)', req: 1, dl: Object.keys(eqs).sort() }, { k: 'eqNo', label: 'Asset tag / equipment no' }, { k: 'kind', label: 'Job type', t: 'sel', add: true, opts: cfg('kinds') },
+    { k: 'task', label: 'Task description', req: 1, ph: 'e.g. Grease main bearings, 4 strokes each' }, { k: 'prio', label: 'Priority', t: 'sel', opts: [''].concat(cfg('prios')) }, { k: 'freq', label: 'Frequency', t: 'sel', opts: fo, def: fd }, { k: 'everyDays', label: 'Or every (days)', t: 'num', def: fd ? '' : t.everyDays }, { k: 'everyHrs', label: 'Or every (running hours)', t: 'num' },
+    { k: 'lube', label: 'Lubricant / oil / part', dl: cfg('lubes') }, { k: 'qty', label: 'Quantity', ph: 'e.g. 200 g, 18 L' }, { k: 'resp', label: 'Responsible', dl: cfg('people') }, { k: 'make', label: 'Make / model' },
+    { k: 'last', label: 'Last done', t: 'date' }, { k: 'next', label: 'Next due (blank = work out)', t: 'date' }, { k: 'runHrs', label: 'Running hours now', t: 'num' }, { k: 'remarks', label: 'Remarks / safety notes', t: 'area' }], t._new ? { section: t.section, kind: cfg('kinds')[0], prio: 'Normal' } : Object.assign({}, t, { everyDays: fd ? null : t.everyDays }));
   return K.card(t._new ? 'New maintenance task' : 'Edit · ' + t.equip + ' · ' + t.task, null, f.el, h('div', { class: 'row' },
-    K.btn('Save', function () { var r = f.read(); if (!r) return; if (!r.next && r.last && r.everyDays) r.next = addDays(r.last, r.everyDays); if (r.everyHrs && r.runHrs != null && (t._new || t.dueHrs == null)) r.dueHrs = r.runHrs + r.everyHrs;
-      var doc = Object.assign({ plan: 'Added by hand', kind: r.task, history: [] }, t._new ? {} : t, r, { at: U.nowIso(), by: G.state().id }); delete doc.id; delete doc._new;
+    K.btn('Save', function () { var r = f.read(); if (!r) return; r.everyDays = r.freq ? +r.freq : (r.everyDays || null); delete r.freq; if (!r.next && r.last && r.everyDays) r.next = addDays(r.last, r.everyDays); if (r.everyHrs && r.runHrs != null && (t._new || t.dueHrs == null)) r.dueHrs = r.runHrs + r.everyHrs;
+      var doc = Object.assign({ plan: 'Added by hand', history: [] }, t._new ? {} : t, r, { at: U.nowIso(), by: G.state().id }); delete doc.id; delete doc._new;
       var id = t._new ? taskId(doc) : t.id; if (t._new && S.tasks.some(function (x) { return x.id === id; })) id += '_' + Date.now().toString(36);
+      if (r.kind && cfg('kinds').indexOf(r.kind) < 0 && can(3)) saveCfg({ kinds: cfg('kinds').concat([r.kind]) });
       db().doc('mech_task/' + id).set(doc).then(function () { G.audit(t._new ? 'Maintenance task added' : 'Maintenance task changed', r.equip + ' · ' + r.task); U.toast('Saved.'); ui.edit = null; U.rerender(); }).catch(K.fail); }, true),
     K.btn('Cancel', function () { ui.edit = null; U.rerender(); }),
     !t._new && can(3) ? K.btn('Remove task', function () { db().doc('mech_task/' + t.id).delete().then(function () { G.audit('Maintenance task removed', t.equip + ' · ' + t.task); ui.edit = null; U.toast('Removed.'); U.rerender(); }).catch(K.fail); }) : null));
@@ -5899,8 +5923,66 @@ function vEntry(v) {
       P.tasks.length > 40 ? h('p', { class: 'note', text: 'Showing 40 of ' + P.tasks.length + '.' }) : null,
       h('div', { class: 'row' }, K.btn('Save ' + P.tasks.filter(function (t) { return !(P.skip || {})[t.plan + ' · ' + t.file]; }).length + ' tasks', function (e) { e.target.disabled = true; savePending().then(function (n) { ui.pend = null; ui.sub = 'sched'; U.toast('Saved ' + n + ' maintenance tasks.'); U.rerender(); }).catch(function (er) { e.target.disabled = false; K.fail(er); }); }, true, !can(2)), K.btn('Cancel', function () { ui.pend = null; U.rerender(); })));
   }
-  add(v, K.card('Upload maintenance sheets', 'Pick one or more sheets: greasing schedules, oil servicing, weekly checks. Each sheet needs an EQUIPMENT NAME column; the title row gives the section and frequency (weekly, quarterly, 3 months…). Done and due date columns are read in pairs, so the history is kept.', fi, prev));
+  add(v, K.card('Standard maintenance plan template', 'For any company: download the blank plan, replace the two example rows with one row per job (machine, task, frequency, lubricant, responsible person, last done), then upload it below. The "How to fill" sheet explains every column, and "Lists" shows the job types and frequencies set under Settings & lists.',
+    h('div', { class: 'row' }, K.btn('Download blank template (Excel)', function () { planBook([], 'Maintenance-plan-template.xlsx'); }, true), K.btn('Download current plan to edit', function () { planBook(tasks(), 'Maintenance-plan.xlsx'); }))));
+  add(v, K.card('Upload maintenance sheets', 'The standard template above, or your own sheets: greasing schedules, oil servicing, weekly checks. Each sheet needs an EQUIPMENT NAME column; the title row gives the section and frequency (weekly, quarterly, 3 months…). Done and due date columns are read in pairs, so the history is kept.', fi, prev));
   add(v, K.card('Add a task by hand', 'For new machines or jobs not in a sheet.', h('div', { class: 'row' }, K.btn('+ Add task', function () { ui.edit = { _new: true }; ui.sub = 'sched'; U.rerender(); }, true, !can(2)))));
+}
+/* ================= standard plan workbook (template, export and re-import use the same columns) ================= */
+var COLS = [['Asset tag', 'eqNo', 12], ['Equipment name', 'equip', 30], ['Section / area', 'section', 22], ['Make / model', 'make', 18], ['Job type', 'kind', 20], ['Task description', 'task', 42], ['Priority', 'prio', 10],
+  ['Frequency', 'freq', 15], ['Every (run hours)', 'everyHrs', 13], ['Lubricant / oil / part', 'lube', 22], ['Quantity', 'qty', 11], ['Responsible', 'resp', 18], ['Last done', 'last', 12], ['Next due', 'next', 12], ['Current running hours', 'runHrs', 13], ['Remarks / safety notes', 'remarks', 34]];
+function siteName() { var c = (G.state().cfg || {}); return c.company || c.site || ''; }
+function planBook(list, name, extra) {
+  if (!window.XLSX) { U.toast('The Excel reader is still loading.'); return; }
+  var head = [['PREVENTIVE MAINTENANCE PLAN'], ['Company / plant: ' + (siteName() || '…………………………') + '     Prepared by: …………………………     Approved by: …………………………     Date: ' + today()], []];
+  var rows = list.length ? list.map(function (t) { return COLS.map(function (c) { var v = c[1] === 'freq' ? (t.everyDays ? freqLabel(t) : '') : t[c[1]]; return v == null ? '' : v; }); })
+    : [['PMP-01', 'Ball mill', 'Milling', 'Make / model', cfg('kinds')[0], 'Grease trunnion bearings, 6 strokes each side', 'Critical', 'Weekly', '', 'EP2 grease', '400 g', 'Mechanical fitter', today(), '', '', 'Lock out before work'],
+       ['PMP-02', 'Screw compressor 1', 'Compressors', 'Make / model', 'Oil change', 'Change compressor oil and oil filter', 'High', '', 4000, 'Compressor oil', '18 L', 'Mechanical fitter', '', '', 12500, 'Example: due by running hours']];
+  var ws = XLSX.utils.aoa_to_sheet(head.concat([COLS.map(function (c) { return c[0]; })], rows));
+  ws['!cols'] = COLS.map(function (c) { return { wch: c[2] }; }); ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: COLS.length - 1 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: COLS.length - 1 } }];
+  ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 3, c: 0 }, e: { r: 3 + Math.max(rows.length, 1), c: COLS.length - 1 } }) };
+  var help = [['Column', 'What to enter'], ['Asset tag', 'The machine\'s tag or equipment number (optional but recommended).'], ['Equipment name', 'Required. The machine, e.g. Jaw crusher. Leave blank on following rows to repeat the machine above.'], ['Section / area', 'Plant area, e.g. Crushing, Milling, Flotation, Compressors.'],
+    ['Job type', 'One of the job types in the Lists sheet (you can add your own in the Tracker).'], ['Task description', 'What exactly to do. If blank, the job type is used.'], ['Priority', 'Critical, High, Normal or Low.'], ['Frequency', 'A frequency from the Lists sheet (Weekly, Monthly…) or a number of days.'],
+    ['Every (run hours)', 'For jobs done by running hours instead of days (compressors, engines). Use with Current running hours.'], ['Lubricant / oil / part', 'Grease, oil grade, filter or spare part used.'], ['Quantity', 'How much, e.g. 400 g or 18 L.'], ['Responsible', 'Person or team.'],
+    ['Last done', 'Date the job was last done (dd/mm/yyyy or yyyy-mm-dd). The next due date is worked out from the frequency.'], ['Next due', 'Optional. Overrides the worked-out date.'], ['Current running hours', 'Hour meter reading now, for hour-based jobs.'], ['Remarks / safety notes', 'Lock-out, PPE, findings, anything else.'],
+    [], ['Upload', 'Tracker › Engineering › Mechanical › Enter data › Upload maintenance sheets. Jobs already in the Tracker keep their newer done dates.']];
+  var lists = [['Job types', 'Frequencies', 'Days', 'Priority']], K1 = cfg('kinds'), F1 = cfg('freqs'), P1 = cfg('prios');
+  for (var i = 0; i < Math.max(K1.length, F1.length, P1.length); i++) lists.push([K1[i] || '', F1[i] ? F1[i][0] : '', F1[i] ? F1[i][1] : '', P1[i] || '']);
+  var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Maintenance plan');
+  var hs = XLSX.utils.aoa_to_sheet(help); hs['!cols'] = [{ wch: 24 }, { wch: 100 }]; XLSX.utils.book_append_sheet(wb, hs, 'How to fill');
+  var ls = XLSX.utils.aoa_to_sheet(lists); ls['!cols'] = [{ wch: 28 }, { wch: 18 }, { wch: 8 }, { wch: 12 }]; XLSX.utils.book_append_sheet(wb, ls, 'Lists');
+  Object.keys(extra || {}).forEach(function (k) { if (extra[k].length) XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(extra[k]), k); });
+  window.GHApp.saveFile(name, new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+}
+/* printable work-order list: overdue and due within 7 days, with sign-off columns */
+function workOrders(all) {
+  if (!window.XLSX) { U.toast('The Excel reader is still loading.'); return; }
+  var L = all.filter(function (t) { var st = status(t)[0]; return st === 'bad' || st === 'warn'; }).sort(function (a, b) { return (a.section || '').localeCompare(b.section || '') || String(a.next || '').localeCompare(String(b.next || '')); });
+  if (!L.length) { U.toast('Nothing overdue or due in the next 7 days.'); return; }
+  var aoa = [['MAINTENANCE WORK ORDERS'], ['Company / plant: ' + (siteName() || '…………………………') + '     Issued: ' + today() + '     Jobs: ' + L.length], [],
+    ['WO no', 'Section', 'Asset tag', 'Machine', 'Task', 'Type', 'Priority', 'Lubricant / part', 'Qty', 'Due', 'Status', 'Responsible', 'Done on', 'Done by', 'Run hours', 'Findings / parts used', 'Signature']];
+  L.forEach(function (t, i) { aoa.push(['WO-' + today().replace(/-/g, '') + '-' + ('00' + (i + 1)).slice(-3), t.section || '', t.eqNo || '', t.equip, t.task, t.kind || '', t.prio || '', t.lube || '', t.qty || '', t.next || (t.dueHrs ? U.num(t.dueHrs, 0) + ' h' : ''), status(t)[1], t.resp || '', '', '', '', '', '']); });
+  aoa.push([], ['Supervisor: ……………………………', '', '', 'Signature: ……………………', '', '', 'Date: …………………']);
+  var ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [14, 16, 10, 26, 36, 16, 9, 18, 8, 11, 14, 16, 11, 16, 10, 34, 14].map(function (w) { return { wch: w }; }); ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 16 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 16 } }];
+  var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Work orders');
+  window.GHApp.saveFile('Work-orders-' + today() + '.xlsx', new Blob([XLSX.write(wb, { bookType: 'xlsx', type: 'array' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  G.audit('Maintenance work orders issued', L.length + ' jobs');
+}
+/* ================= settings & lists (each company keeps its own) ================= */
+function saveCfg(patch) { var doc = Object.assign({}, S.cfg || {}, patch, { at: U.nowIso(), by: G.state().id }); delete doc.id; S.cfg = Object.assign({ id: 'main' }, doc); return db().doc('mech_config/main').set(doc); }
+function vSet(v) {
+  var ed = can(3), lines = function (a) { return a.join('\n'); };
+  var box = function (label, val, rows) { var t = h('textarea', { rows: String(rows || 6), 'aria-label': label, disabled: ed ? null : true, style: 'width:100%;font:inherit' }); t.value = val; return [U.lab(label, t), t]; };
+  var a = box('Job types (one per line)', lines(cfg('kinds')), 10), b = box('Frequencies (name, days — one per line)', lines(cfg('freqs').map(function (x) { return x[0] + ', ' + x[1]; })), 8), c = box('Sections / areas (one per line)', lines(sections()), 8),
+    d = box('Lubricants, oils and common parts (one per line)', lines(cfg('lubes')), 8), e = box('Responsible people or teams (one per line)', lines(cfg('people')), 6), p = box('Priority levels (one per line)', lines(cfg('prios')), 5);
+  var split = function (t) { return t.value.split('\n').map(function (x) { return x.trim(); }).filter(Boolean); };
+  add(v, K.card('Settings & lists', 'These lists fill the drop-downs, the blank template and the work orders. Each company sets its own; nothing here is fixed. ' + (ed ? '' : 'Only an administrator can change them.'),
+    h('div', { class: 'formgrid' }, a[0], b[0], c[0], d[0], e[0], p[0]),
+    h('div', { class: 'row' }, K.btn('Save lists', function () {
+      var fr = split(b[1]).map(function (x) { var m = x.match(/^(.*?)[,;\t]\s*(\d+(?:\.\d+)?)\s*$/); return m ? [m[1].trim(), +m[2]] : null; }), bad = fr.indexOf(null);
+      if (bad >= 0) { U.toast('Frequency line ' + (bad + 1) + ' needs a name and a number of days, e.g. "Weekly, 7".'); return; }
+      saveCfg({ kinds: split(a[1]), freqs: fr, sections: split(c[1]), lubes: split(d[1]), people: split(e[1]), prios: split(p[1]) }).then(function () { G.audit('Mechanical lists changed', ''); U.toast('Lists saved.'); U.rerender(); }).catch(K.fail);
+    }, true, !ed), K.btn('Back to suggestions', function () { saveCfg({ kinds: [], freqs: [], prios: [] }).then(function () { U.toast('Job types, frequencies and priorities reset to the suggestions.'); U.rerender(); }).catch(K.fail); }, false, !ed))));
 }
 function vReg(v) {
   var list = S.equip.slice().sort(function (a, b) { return (a.area || '') + (a.name || '') < (b.area || '') + (b.name || '') ? -1 : 1; }), q = norm(ui.mq);
