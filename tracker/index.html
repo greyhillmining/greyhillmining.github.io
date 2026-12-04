@@ -5721,7 +5721,18 @@ function renderMech(v) {
       G.level('mech') >= 2 ? h('span', null, h('button', { class: 'linkbtn', onclick: function () { ui.medit = e; U.rerender(); window.scrollTo(0, 0); } }, 'Edit'), G.level('mech') >= 3 ? h('button', { class: 'linkbtn', onclick: function () { db().doc('mech_equip/' + e.id).delete().then(function () { G.audit('Mechanical equipment removed', e.name); }).catch(K.fail); } }, 'Remove') : null) : '']; }), [], { empty: 'No mechanical equipment yet.' })));
 }
 
-window.GHElec = { parseBook: parseBook, isElecBook: isElecBook, saveParsed: saveParsed, state: function () { return S; }, calcPower: calcPower, genFig: genFig, billCalc: billCalc };
+/* Figures for the company dashboard. inPer(dateString) is the dashboard's period test. */
+function dashData(inPer) {
+  var out = { bills: [], kwh: 0, prod: 0, md: null, mdM: null, readM: null, over: [], lowpf: [], mechN: S.mech.length, due: [], down: [], latest: null, cap: null };
+  dataMonths().forEach(function (m) { var b = (S.months[m] || {}).bill; if (!b) return; out.latest = m; if (!inPer(m + '-15')) return;
+    out.bills.push({ m: m, tzs: b.tzs, usd: b.usd, date: b.to || m + '-28' }); out.kwh += b.kwh || 0; out.prod += b.prodT || 0; if (b.md != null && (out.md === null || b.md > out.md)) { out.md = b.md; out.mdM = m; } });
+  var rm = monthsWithReads().filter(function (m) { return inPer(m + '-15'); }); out.readM = rm.length ? rm[rm.length - 1] : null;
+  if (out.readM) { var st = equipStats(out.readM); Object.keys(st).forEach(function (k) { var x = st[k], e = S.equip[k] || { name: k }; if (x.load != null && x.load > 0.9 && x.akw > 0) out.over.push(e.name); if (x.apf != null && x.apf < 0.85 && x.akw > 0) out.lowpf.push(e.name); }); }
+  var t = K.today(); S.mech.forEach(function (e) { if (e.next && e.next <= t) out.due.push(e.name); if (e.cond === 'Out of service') out.down.push(e.name); });
+  var tr = cfg().expansion.filter(function (x) { return /kva/i.test(x.unit || '') && x.rating; })[0]; out.cap = tr ? { name: tr.name, kva: tr.rating } : null;
+  return out;
+}
+window.GHElec = { dash: dashData, mName: mName, parseBook: parseBook, isElecBook: isElecBook, saveParsed: saveParsed, state: function () { return S; }, calcPower: calcPower, genFig: genFig, billCalc: billCalc };
 })();
 
 </script>
@@ -5809,6 +5820,7 @@ function mt(n) { return U.num(n, 1) + ' MT'; }
 function monthsOfFy() { var s = fyStart(mo()), out = [], y = +s.slice(0, 4), m = 7; for (var i = 0; i < 12; i++) { out.push(y + '-' + String(m).padStart(2, '0')); m++; if (m > 12) { m = 1; y++; } } return out; }
 function mName(m) { return ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+m.slice(5, 7) - 1]; }
 
+function engNone(E) { return E && E.latest ? 'No bill in ' + perLabel() + ' · latest ' + (window.GHElec ? window.GHElec.mName(E.latest) : E.latest) : 'No electrical data yet'; }
 function kpi(label, value, detail, tab, tag) {
   return h('button', { class: 'hd-k', type: 'button', title: 'Open ' + label.toLowerCase(), onclick: function () { go(tab); } },
     h('span', { class: 'kr' }, h('span', { class: 'k', text: label }), tag ? h('span', { class: 'tag ' + tag[0], text: tag[1] }) : null), h('span', { class: 'v', text: value }), h('span', { class: 'd', text: detail || '' }));
@@ -5871,6 +5883,7 @@ function collect() {
   o.ordN = openOrd.length; o.ordV = openOrd.reduce(function (s, d) { return s + cv(S.docTotal(d).total, d.ccy, d.date); }, 0); o.ordMt = openOrd.reduce(function (s, d) { return s + S.docTotal(d).mt; }, 0);
   var unIss = docs.filter(function (d) { return d.kind === 'invoice' && inPer(d.date) && ['draft', 'submitted', 'approved', 'changes'].indexOf(d.status) >= 0; });
   o.unIssN = unIss.length; o.unIssV = unIss.reduce(function (s, d) { return s + cv(S.docTotal(d).total, d.ccy, d.date); }, 0);
+  if (window.GHElec) { try { var E = window.GHElec.dash(inPer); E.cost = E.bills.reduce(function (s2, b) { return s2 + (to() === 'USD' && b.usd ? b.usd : (b.tzs != null ? cv(b.tzs, 'TZS', b.date) : cv(b.usd, 'USD', b.date))); }, 0); o.eng = E; } catch (e) { o.eng = null; } }
   return o;
 }
 var HR = { att: {}, leave: [] }, SCM = { reqs: [] };
@@ -5938,6 +5951,11 @@ function alerts(o) {
   if (o.staff && !o.attToday) a.push(['warn', '•', 'Attendance for today is not marked yet', 'attend']);
   if (o.waitLab.length) a.push(['warn', '•', U.num(o.waitLab.length, 0) + ' lots (' + mt(o.waitLabMt) + ') in stock without a lab result', 'labres']);
   if (o.drafts) a.push(['warn', '•', o.drafts + ' draft invoice' + (o.drafts === 1 ? '' : 's') + ' not issued', 'sdocs']);
+  var E = o.eng;
+  if (E && E.over.length) a.push(['warn', '!', E.over.length + ' electrical component' + (E.over.length === 1 ? '' : 's') + ' above 90% of rated load (' + E.over.slice(0, 3).join(', ') + (E.over.length > 3 ? '…' : '') + ')', 'elec']);
+  if (E && E.lowpf.length) a.push(['warn', '•', E.lowpf.length + ' component' + (E.lowpf.length === 1 ? '' : 's') + ' with power factor under 0.85', 'elec']);
+  if (E && E.due.length) a.push(['warn', '!', E.due.length + ' mechanical service' + (E.due.length === 1 ? '' : 's') + ' overdue', 'mech']);
+  if (E && E.down.length) a.push(['bad', '!', E.down.length + ' machine' + (E.down.length === 1 ? '' : 's') + ' out of service', 'mech']);
   if (!o.accN) a.push(['warn', '•', 'No bank or cash accounts set up yet', 'accounts']);
   a = a.filter(function (x) { return G.level(x[3]) >= 1; });
   return h('div', { class: 'hd-card' }, h('h3', { text: 'Needs attention' }), h('p', { class: 'sub', text: a.length ? 'Click a line to open it.' : '' }),
@@ -6081,7 +6099,7 @@ function builder(onAdd) {
 }
 
 /* ---------- widgets: the admin chooses which ones each role sees, and in what order ---------- */
-var SECTIONS = { sales: 'Sales & receivables', buy: 'Purchases & payables', inv: 'Inventory', ops: 'Operations', lab: 'Lab & quality', scm: 'Supply chain', fin: 'Banking & cash', hr: 'People (HR)', review: 'Approvals', custom: 'Your own tiles', charts: 'Charts and lists' };
+var SECTIONS = { sales: 'Sales & receivables', buy: 'Purchases & payables', inv: 'Inventory', ops: 'Operations', lab: 'Lab & quality', scm: 'Supply chain', fin: 'Banking & cash', hr: 'People (HR)', eng: 'Engineering', review: 'Approvals', custom: 'Your own tiles', charts: 'Charts and lists' };
 function secHd(sec) { var c = window.GHVis && window.GHVis.COL[sec]; return h('div', { class: 'hd-sec', text: SECTIONS[sec], 'data-g': c ? sec : null, style: c ? '--gc:' + c : null }); }
 function widgets(o) {
   var W = [
@@ -6099,6 +6117,12 @@ function widgets(o) {
     ['lab', 'lab', 'Waiting for lab', function () { return kpi('Waiting for lab', mt(o.waitLabMt), U.num(o.waitLab.length, 0) + ' lots on production quality only', 'labres', o.waitLab.length ? ['warn', 'To test'] : ['good', 'All tested']); }],
     ['staff', 'hr', 'Staff', function () { return kpi('Staff', String(o.staff), o.present !== null ? o.present + ' present today' : 'Attendance not marked today', 'attend', o.staff && o.present === null ? ['warn', 'Mark'] : null); }],
     ['low', 'scm', 'Store items low', function () { return kpi('Store items low', String(o.low.length), o.items + ' items tracked' + (o.reqOpen ? ' · ' + o.reqOpen + ' requisitions open' : ''), 'scdash', o.low.length ? ['warn', 'Reorder'] : null); }],
+    ['epwr', 'eng', 'Power cost per tonne', function () { var E = o.eng; return kpi('Power cost per tonne', E && E.bills.length && E.prod ? m$(E.cost / E.prod) : '—', E && E.bills.length ? (E.prod ? U.num(E.prod, 1) + ' t produced · ' + E.bills.length + ' bill' + (E.bills.length === 1 ? '' : 's') : 'No production on the bills') : engNone(E), 'elec'); }],
+    ['ebill', 'eng', 'Electricity bill', function () { var E = o.eng; return kpi('Electricity bill', E && E.bills.length ? short$(E.cost) : '—', E && E.bills.length ? U.num(E.kwh, 0) + ' kWh used' : engNone(E), 'elec'); }],
+    ['ekwh', 'eng', 'Energy per tonne', function () { var E = o.eng; return kpi('Energy per tonne', E && E.kwh && E.prod ? U.num(E.kwh / E.prod, 0) + ' kWh/t' : '—', E && E.kwh && E.prod ? 'grid kWh ÷ dry product' : engNone(E), 'elec'); }],
+    ['emd', 'eng', 'Maximum demand', function () { var E = o.eng, pc = E && E.md != null && E.cap ? E.md / E.cap.kva : null; return kpi('Maximum demand', E && E.md != null ? U.num(E.md, 0) + ' kVA' : '—', E && E.md != null ? (E.cap ? U.num(pc * 100, 0) + '% of the ' + U.num(E.cap.kva, 0) + ' kVA transformer' : 'peak in ' + perLabel()) : engNone(E), 'elec', pc != null && pc > 0.8 ? ['bad', 'Near limit'] : null); }],
+    ['msvc', 'eng', 'Mechanical service due', function () { var E = o.eng; return kpi('Service due', E ? String(E.due.length) : '—', E && E.mechN ? (E.due.length ? E.due.slice(0, 2).join(', ') + (E.due.length > 2 ? ' +' + (E.due.length - 2) : '') : 'Nothing overdue · ' + E.mechN + ' machines') : 'No mechanical register yet', 'mech', E && E.due.length ? ['warn', 'Overdue'] : null); }],
+    ['mdown', 'eng', 'Mechanical out of service', function () { var E = o.eng; return kpi('Out of service', E ? String(E.down.length) : '—', E && E.down.length ? E.down.slice(0, 2).join(', ') + (E.down.length > 2 ? ' +' + (E.down.length - 2) : '') : 'All running', 'mech', E && E.down.length ? ['bad', 'Down'] : null); }],
     ['appr', 'review', 'Approvals waiting', function () { return kpi('Approvals waiting', String(o.apWait.length), o.apMine ? o.apMine + ' waiting for you' : 'None for you', 'review', o.apMine ? ['bad', 'You'] : null); }],
     ['chSales', 'charts', 'Chart: sales and collections', function () { return salesChart(o); }],
     ['chStock', 'charts', 'Chart: finished stock by quality', function () { return stockChart(o); }],
@@ -6115,7 +6139,9 @@ function widgets(o) {
 function layoutFor(role) {
   var d = (G.cfg() || {}).dash || {}, L = (d.roles || {})[role] || d.all || null, ids = widgets({}).map(function (w) { return w.id; });
   if (!L || !Array.isArray(L.show)) return { show: ids.slice(), per: (L && L.per) || 'fy', custom: false };
-  return { show: L.show.filter(function (x) { return ids.indexOf(x) >= 0; }), per: L.per || 'fy', custom: true, from: (d.roles || {})[role] ? role : 'all' };
+  var show = L.show.filter(function (x) { return ids.indexOf(x) >= 0; }), known = Array.isArray(L.known) ? L.known : null;
+  ['epwr', 'ebill', 'ekwh', 'emd', 'msvc', 'mdown'].forEach(function (x) { if (show.indexOf(x) < 0 && (known ? known.indexOf(x) < 0 : true)) show.push(x); });
+  return { show: show, per: L.per || 'fy', custom: true, from: (d.roles || {})[role] ? role : 'all' };
 }
 function isAdmin() { return G.role() === 'admin' && X().db; }
 function customiser() {
@@ -6154,14 +6180,14 @@ function customiser() {
     h('div', { class: 'row', style: 'gap:10px;flex-wrap:wrap' }, U.lab('Layout for', tSel), U.lab('Opens on', pSel)),
     h('div', { class: 'hd-cz-grid' }, rows),
     h('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap;margin-top:10px' },
-      h('button', { type: 'button', class: 'primary', onclick: function () { if (!draft.show.length) { U.toast('Pick at least one item.'); return; } save({ show: draft.show.slice(), per: draft.per }); } }, 'Save layout'),
+      h('button', { type: 'button', class: 'primary', onclick: function () { if (!draft.show.length) { U.toast('Pick at least one item.'); return; } save({ show: draft.show.slice(), per: draft.per, known: ids.slice() }); } }, 'Save layout'),
       h('button', { type: 'button', onclick: function () { draft.show = ids.slice(); U.rerender(); } }, 'Tick all'),
       cur ? h('button', { type: 'button', onclick: function () { save(null); } }, target === 'all' ? 'Reset to standard' : 'Use "All roles" layout') : null,
       h('button', { type: 'button', onclick: function () { ui.custom = false; ui.cDraft = null; ui.cTiles = null; U.rerender(); } }, 'Close')),
     builder(function (sp) { var id = 'c' + Date.now().toString(36); ui.cTiles[id] = sp; draft.show.push(id); U.toast('Added. Click "Save layout" to keep it.'); U.rerender(); }));
 }
 /* which widgets a role may see at all: hide those whose page the role cannot open */
-var NEEDS = { ord: 'sdocs', feed: 'dash', wet: 'dash', sales: 'sdocs', coll: 'receipts', ar: 'ar', ap: 'ap', cash: 'fdash', prod: 'dash', stock: 'grader', disp: 'exports', lab: 'labres', staff: 'attend', low: 'scdash', appr: 'review', chSales: 'sdocs', chStock: 'grader', age: 'ar', activity: 'audit' };
+var NEEDS = { ord: 'sdocs', feed: 'dash', wet: 'dash', sales: 'sdocs', coll: 'receipts', ar: 'ar', ap: 'ap', cash: 'fdash', prod: 'dash', stock: 'grader', disp: 'exports', lab: 'labres', staff: 'attend', epwr: 'elec', ebill: 'elec', ekwh: 'elec', emd: 'elec', msvc: 'mech', mdown: 'mech', low: 'scdash', appr: 'review', chSales: 'sdocs', chStock: 'grader', age: 'ar', activity: 'audit' };
 
 /* ---------- page ---------- */
 function render(v) {
@@ -6191,7 +6217,7 @@ function render(v) {
   var show = L.show.filter(function (id) { return byId[id] && (!tabOf(id) || G.level(tabOf(id)) >= 1); });
   if (!show.length) { add(v, h('div', { class: 'hd-card' }, h('div', { class: 'hd-empty', text: 'Nothing is set to show on your dashboard. Ask an Admin to customise it.' }))); return; }
   var mods = h('div', { class: 'hd-mods' });
-  ['sales', 'buy', 'inv', 'ops', 'lab', 'scm', 'fin', 'hr', 'review', 'custom'].forEach(function (sec) {
+  ['sales', 'buy', 'inv', 'ops', 'lab', 'scm', 'fin', 'hr', 'eng', 'review', 'custom'].forEach(function (sec) {
     var ids = show.filter(function (id) { return byId[id].sec === sec; }); if (!ids.length) return;
     var n = Math.min(ids.length, 5), box = h('div', { class: 'hd-mod', style: 'flex:' + n + ' 1 ' + (n * 205) + 'px' }, secHd(sec), h('div', { class: 'hd-kpis', style: 'grid-template-columns:repeat(auto-fill,minmax(190px,1fr))' }, ids.map(function (id) { return byId[id].make(); })));
     add(mods, box);
