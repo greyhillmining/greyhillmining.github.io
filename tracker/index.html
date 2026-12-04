@@ -2811,13 +2811,13 @@ function renderCustomers(v) {
   var list = S.customers.filter(function (c) { return !q || (c.name + ' ' + (c.country || '')).toLowerCase().indexOf(q) >= 0; });
   var search = h('input', { type: 'search', placeholder: 'Search customers', value: ui.q, 'aria-label': 'Search customers' }); search.addEventListener('change', function () { ui.q = search.value; U.rerender(); });
   add(v, h('div', { class: 'sec' }, U.secHead('Customers', list.length + ' customers. Credit limit and terms are checked when invoices are made.'),
-    h('div', { class: 'row' }, search, can ? h('button', { class: 'primary', onclick: function () { ui.editCu = {}; U.rerender(); window.scrollTo(0, 0); } }, '+ New customer') : null,
+    h('div', { class: 'row' }, search, can ? h('button', { class: 'primary', onclick: function () { ui.editCu = {}; U.rerender(); window.GHGoForm(); } }, '+ New customer') : null,
       h('button', { onclick: function () { exportXlsx('Greyhill-customers.xlsx', { Customers: S.customers.map(function (c) { return { Name: c.name, Country: c.country, Contact: c.contact, Email: c.email, Phone: c.phone, Currency: c.ccy, 'Terms (days)': c.terms, 'Credit limit': c.limit, 'Tax ID': c.taxId, Port: c.port, Address: c.address }; }) }); } }, 'Export to Excel')),
     list.length ? tbl(['Customer', 'Country', 'Currency', 'Terms', 'Credit limit', 'Owes now', ''], list.map(function (c) {
       var owes = Object.keys(bal).filter(function (k) { return bal[k].doc.customer === c.id; }).reduce(function (s, k) { return s + bal[k].open; }, 0);
       var over = c.limit && owes > c.limit;
       return [c.name, c.country || '', c.ccy || '', (c.terms || 0) + ' days', c.limit ? own(c.limit, c.ccy) : 'No limit', h('span', { class: over ? 'chip bad' : null, text: own(owes, c.ccy || 'USD') + (over ? ' · over limit' : '') }),
-        h('span', { class: 'row' }, h('button', { onclick: function () { ui.stmt = c.id; goto('ar'); } }, 'Statement'), can ? h('button', { onclick: function () { ui.editCu = Object.assign({}, c); U.rerender(); window.scrollTo(0, 0); } }, 'Edit') : null)];
+        h('span', { class: 'row' }, h('button', { onclick: function () { ui.stmt = c.id; goto('ar'); } }, 'Statement'), can ? h('button', { onclick: function () { ui.editCu = Object.assign({}, c); U.rerender(); window.GHGoForm(); } }, 'Edit') : null)];
     }), [4, 5]) : h('div', { class: 'empty' }, h('p', { text: 'No customers yet.' }))));
 }
 
@@ -3470,11 +3470,11 @@ function renderSuppliers(v) {
   var list = S.suppliers.filter(function (c) { return !q || (c.name + ' ' + (c.cat || '')).toLowerCase().indexOf(q) >= 0; });
   var search = h('input', { type: 'search', placeholder: 'Search suppliers', value: ui.q, 'aria-label': 'Search suppliers' }); search.addEventListener('change', function () { ui.q = search.value; U.rerender(); });
   add(v, h('div', { class: 'sec' }, U.secHead('Suppliers', list.length + ' suppliers.'),
-    h('div', { class: 'row' }, search, can ? h('button', { class: 'primary', onclick: function () { ui.editSu = {}; U.rerender(); window.scrollTo(0, 0); } }, '+ New supplier') : null,
+    h('div', { class: 'row' }, search, can ? h('button', { class: 'primary', onclick: function () { ui.editSu = {}; U.rerender(); window.GHGoForm(); } }, '+ New supplier') : null,
       h('button', { onclick: function () { exportXlsx('Greyhill-suppliers.xlsx', { Suppliers: S.suppliers.map(function (c) { return { Name: c.name, Category: c.cat, Country: c.country, Contact: c.contact, Email: c.email, Phone: c.phone, Currency: c.ccy, 'Terms (days)': c.terms, 'TIN/VRN': c.taxId, Bank: c.bank }; }) }); } }, 'Export to Excel')),
     list.length ? tbl(['Supplier', 'Category', 'Currency', 'Terms', 'We owe', ''], list.map(function (c) {
       var owes = Object.keys(bal).filter(function (k) { return bal[k].doc.supplier === c.id; }).reduce(function (s, k) { return s + bal[k].open; }, 0);
-      return [c.name, c.cat || '', c.ccy || '', (c.terms || 0) + ' days', own(owes, c.ccy || 'USD'), h('span', { class: 'row' }, h('button', { onclick: function () { ui.stmt = c.id; goto('ap'); } }, 'Statement'), can ? h('button', { onclick: function () { ui.editSu = Object.assign({}, c); U.rerender(); window.scrollTo(0, 0); } }, 'Edit') : null)];
+      return [c.name, c.cat || '', c.ccy || '', (c.terms || 0) + ' days', own(owes, c.ccy || 'USD'), h('span', { class: 'row' }, h('button', { onclick: function () { ui.stmt = c.id; goto('ap'); } }, 'Statement'), can ? h('button', { onclick: function () { ui.editSu = Object.assign({}, c); U.rerender(); window.GHGoForm(); } }, 'Edit') : null)];
     }), [4]) : h('div', { class: 'empty' }, h('p', { text: 'No suppliers yet.' }))));
 }
 
@@ -4206,7 +4206,7 @@ function renderAccounts(v) {
   }
   add(v, K.card('Accounts', null, K.table(['Name', 'Type', 'Currency', 'Bank / number', 'Balance', ''], S.accounts.map(function (a) {
     return { cls: a.active === false ? 'muted' : null, cells: [a.name + (a.active === false ? ' (closed)' : ''), a.type, a.ccy, [a.bank, a.number].filter(Boolean).join(' · '), G.money(balance(a.id), a.ccy, null, { to: a.ccy }),
-      can ? h('button', { class: 'linkbtn', onclick: function () { ui.editAcc = JSON.parse(JSON.stringify(a)); U.rerender(); window.scrollTo(0, 0); } }, 'Edit') : ''] };
+      can ? h('button', { class: 'linkbtn', onclick: function () { ui.editAcc = JSON.parse(JSON.stringify(a)); U.rerender(); window.GHGoForm(); } }, 'Edit') : ''] };
   }), [4], { empty: 'No accounts yet.' })));
 }
 
@@ -4311,9 +4311,9 @@ function renderStaff(v) {
     U.tile('Contracts ending in 30 days', String(active().filter(function (x) { return x.end && x.end >= K.today() && x.end <= addDays(K.today(), 30); }).length), 'Renew or close')));
   var search = h('input', { type: 'search', placeholder: 'Search name, number, position', value: ui.q, oninput: function (ev) { ui.q = ev.target.value; clearTimeout(ui.t); ui.t = setTimeout(U.rerender, 250); } });
   add(v, K.card('Register', null, h('div', { class: 'row' }, search, K.select([['', 'All departments']].concat(DEPTS), ui.dept, { onchange: function (ev) { ui.dept = ev.target.value; U.rerender(); } }), K.select(['Active', 'Suspended', 'Left', 'All'], ui.status, { onchange: function (ev) { ui.status = ev.target.value; U.rerender(); } }),
-      can ? K.btn('+ New employee', function () { ui.editEmp = {}; U.rerender(); window.scrollTo(0, 0); }, true) : null,
+      can ? K.btn('+ New employee', function () { ui.editEmp = {}; U.rerender(); window.GHGoForm(); }, true) : null,
       K.btn('Download (Excel)', function () { K.xlsx('Employees.xlsx', { Employees: list.map(function (x) { var o = { 'Employee no.': x.no, Name: x.name, Department: x.dept, Position: x.position, Type: x.type, Shift: x.shift, Start: x.start, End: x.end, Status: x.status, Phone: x.phone }; if (seePay) { o['Pay basis'] = x.payBasis; o.Rate = x.rate; o.Currency = x.ccy; } return o; }) }); })),
-    K.table(['No.', 'Name', 'Department', 'Position', 'Type', 'Start', 'Leave approver', 'Status', ''], list.map(function (x) { return [x.no, x.name, x.dept, x.position || '', x.type || '', x.start || '', x.approver ? (x.approverName || apName(x.approver)) : 'Any Manager or Admin', x.status || 'Active', can ? h('button', { class: 'linkbtn', onclick: function () { ui.editEmp = JSON.parse(JSON.stringify(x)); U.rerender(); window.scrollTo(0, 0); } }, 'Edit') : '']; }), [], { empty: 'No employees match.' })));
+    K.table(['No.', 'Name', 'Department', 'Position', 'Type', 'Start', 'Leave approver', 'Status', ''], list.map(function (x) { return [x.no, x.name, x.dept, x.position || '', x.type || '', x.start || '', x.approver ? (x.approverName || apName(x.approver)) : 'Any Manager or Admin', x.status || 'Active', can ? h('button', { class: 'linkbtn', onclick: function () { ui.editEmp = JSON.parse(JSON.stringify(x)); U.rerender(); window.GHGoForm(); } }, 'Edit') : '']; }), [], { empty: 'No employees match.' })));
 }
 function addDays(d, n) { var x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
 
@@ -4529,13 +4529,13 @@ function renderItems(v) {
   var q = ui.q.toLowerCase(), list = S.items.filter(function (i) { return (!ui.cat || i.cat === ui.cat) && (!q || (i.code + ' ' + i.name + ' ' + (i.partNo || '')).toLowerCase().indexOf(q) >= 0); });
   var search = h('input', { type: 'search', placeholder: 'Search code, name, part no.', value: ui.q, oninput: function (ev) { ui.q = ev.target.value; clearTimeout(ui.t); ui.t = setTimeout(U.rerender, 250); } });
   add(v, K.card('Items', null, h('div', { class: 'row' }, search, K.select([['', 'All categories']].concat(ITEMCATS), ui.cat, { onchange: function (ev) { ui.cat = ev.target.value; U.rerender(); } }),
-      can ? K.btn('+ New item', function () { ui.editItem = {}; U.rerender(); window.scrollTo(0, 0); }, true) : null,
+      can ? K.btn('+ New item', function () { ui.editItem = {}; U.rerender(); window.GHGoForm(); }, true) : null,
       K.btn('Download (Excel)', function () { K.xlsx('Store-items.xlsx', { Items: list.map(function (i) { var s = st[i.id]; var o = { Code: i.code, Item: i.name, Category: i.cat, Unit: i.unit, 'On hand': K.r2(s.qty), 'Avg cost': K.r2(s.avg), Currency: i.ccy, Value: K.r2(s.value), 'Reorder level': i.reorder || '' }; Object.keys(s.by).forEach(function (l) { o['At ' + l] = K.r2(s.by[l]); }); return o; }) }); })),
     K.table(['Code', 'Item', 'Category', 'On hand', 'Where', 'Avg cost', 'Value', 'Reorder', ''], list.map(function (i) {
       var s = st[i.id], lowF = i.reorder && s.qty <= +i.reorder;
       return { cls: lowF ? 'warnrow' : null, cells: [i.code, i.name, i.cat || '', U.num(s.qty, 2) + ' ' + i.unit, Object.keys(s.by).filter(function (l) { return Math.abs(s.by[l]) > 1e-9; }).map(function (l) { return l + ' ' + U.num(s.by[l], 1); }).join(', '),
         G.money(s.avg, i.ccy || 'TZS', null, { to: i.ccy || 'TZS' }), G.money(s.value, i.ccy || 'TZS', null, { to: i.ccy || 'TZS' }), i.reorder ? U.num(+i.reorder, 1) + (lowF ? ' ⚠' : '') : '',
-        can ? h('button', { class: 'linkbtn', onclick: function () { ui.editItem = JSON.parse(JSON.stringify(i)); U.rerender(); window.scrollTo(0, 0); } }, 'Edit') : ''] };
+        can ? h('button', { class: 'linkbtn', onclick: function () { ui.editItem = JSON.parse(JSON.stringify(i)); U.rerender(); window.GHGoForm(); } }, 'Edit') : ''] };
     }), [3, 5, 6, 7], { empty: 'No store items yet.' })));
 }
 
@@ -5214,6 +5214,13 @@ function fmtC(x, small) { if (x === null || x === undefined || !isFinite(x)) ret
 function inC(tzs, b, date, small) { if (tzs === null || tzs === undefined) return '—'; var f = fac(b, date); return f == null ? BC() + ' ' + n0(tzs) : fmtC(tzs * f, small); }
 function genFac(fx) { var to = CC(); if (to === BC()) return 1; if (to === 'USD' && fx) return 1 / fx; return G.convert(1, BC(), to, null); }
 
+/* After Edit / + New: bring the form into view (below the sticky header), highlight it and put the cursor in its first box. */
+window.GHGoForm = function () {
+  var go = function (focus) { var f = Array.prototype.filter.call(document.querySelectorAll('.formgrid'), function (x) { return x.offsetParent; })[0]; if (!f) return; var c = f.closest('.card') || f;
+    var top = c.getBoundingClientRect().top + window.pageYOffset - 140; window.scrollTo({ top: Math.max(0, top), behavior: focus ? 'smooth' : 'auto' });
+    if (focus) { c.classList.add('gh-editing'); setTimeout(function () { c.classList.remove('gh-editing'); }, 1600); var i = f.querySelector('input:not([type=hidden]),select,textarea'); if (i) try { i.focus({ preventScroll: true }); } catch (e) {} } };
+  setTimeout(function () { go(false); }, 60); setTimeout(function () { go(true); }, 350);
+};
 /* ---------- CSS ---------- */
 (function () {
   var st = document.createElement('style');
@@ -5221,6 +5228,7 @@ function genFac(fx) { var to = CC(); if (to === BC()) return 1; if (to === 'USD'
     '.el-bars{display:grid;gap:8px}.el-bar{display:grid;grid-template-columns:minmax(120px,190px) 1fr auto;gap:10px;align-items:center;font-size:13px}.el-bar .tr{position:relative;height:14px;border-radius:4px;background:color-mix(in srgb,var(--fg) 10%,transparent);overflow:hidden}.el-bar .fl{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--accent)}.el-bar .fl.warn{background:#e0a33a}.el-bar .vv{font-variant-numeric:tabular-nums;white-space:nowrap}' +
     '.el-cols{display:flex;align-items:flex-end;gap:3px;height:150px;padding:6px 0;border-bottom:1px solid var(--line)}.el-cols .c{flex:1;min-width:4px;background:var(--accent);border-radius:3px 3px 0 0;position:relative}.el-cols .c:hover{opacity:.75}.el-xl{display:flex;justify-content:space-between;font-size:11px;color:var(--muted,#888);margin-top:4px}' +
     '.el-grid input{width:78px}.el-grid td{padding:3px 6px}.el-flag{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;background:#e0a33a33;color:inherit}.el-ok{background:#4cc38a33}' +
+    '.gh-editing{outline:2px solid var(--accent);outline-offset:3px;transition:outline-color .3s}'+
     'td .linkbtn+.linkbtn,td .linkbtn+span .linkbtn{margin-left:14px}td>span>.linkbtn+.linkbtn{margin-left:14px}' +
     '@media(max-width:640px){.el-bar{grid-template-columns:1fr auto}.el-bar .tr{grid-column:1/-1;order:3}}';
   document.head.appendChild(st);
@@ -5676,7 +5684,7 @@ function vComp(v) {
     K.table(['Sr', 'Component', 'Category', 'Area', 'kW', 'Voltage', 'Current', 'RPM', 'Starter', 'Avg kW', 'PF', 'Load', ''], list.map(function (e) {
       var s = st[e.id] || {};
       return [e.sr || '', e.check ? h('span', null, e.name, h('span', { class: 'chip warn', style: 'margin-left:6px', title: e.check, text: 'Check' })) : e.name, e.cat || '', e.area || '', e.kw ? n2(e.kw) : e.kva ? n0(e.kva) + ' kVA' : '', e.volt || '', e.amp || '', e.rpm || '', e.op || '', s.akw != null ? n1(s.akw) : '', s.apf != null ? n2(s.apf) : '', s.load != null ? h('span', { class: 'el-flag' + (s.load <= 0.9 ? ' el-ok' : ''), text: pct(s.load) }) : '',
-        can(2) ? h('button', { class: 'linkbtn', onclick: function () { ui.edit = e; U.rerender(); window.scrollTo(0, 0); } }, 'Edit') : ''];
+        can(2) ? h('button', { class: 'linkbtn', onclick: function () { ui.edit = e; U.rerender(); window.GHGoForm(); } }, 'Edit') : ''];
     }), [4, 9, 10], { empty: 'No components yet. Upload the electrical workbook or add them one by one.' })));
   var dk = cfg().designKw; if (dk.length) add(v, K.card('Designed load by section', 'From the designed-loads sheet.', K.table(['Section', 'kW / kVA'], dk.map(function (x) { return [x.name, n2(x.kw)]; }).concat([{ cls: 'tot', cells: ['Total', n2(sum(dk.map(function (x) { return x.kw; })))] }]), [1])));
 }
@@ -6050,7 +6058,7 @@ function vSched(v) {
     add(v, K.card(s + ' (' + L.length + ')', (cc.bad ? cc.bad + ' overdue · ' : '') + (cc.warn ? cc.warn + ' due within 7 days · ' : '') + Array.from(new Set(L.map(function (t) { return t.plan; }).filter(Boolean))).join(' · '),
       K.table(['Tag', 'Machine', 'Task', 'Type', 'Frequency', 'Lubricant', 'Responsible', 'Last done', 'Next due', 'Status', ''], L.map(function (t) {
         return [t.eqNo || '', h('span', null, t.equip, t.prio === 'Critical' || t.prio === 'High' ? h('span', { class: 'chip ' + (t.prio === 'Critical' ? 'bad' : 'warn'), style: 'margin-left:6px', text: t.prio }) : null), t.task, t.kind || '', freqLabel(t) + (t.everyHrs && t.runHrs != null ? ' · at ' + U.num(t.runHrs, 0) + ' / ' + U.num(t.dueHrs, 0) + ' h' : ''), [t.lube, t.qty].filter(Boolean).join(' · '), t.resp || '', t.last || '—', t.next || '—', chip(status(t)),
-          can(2) ? h('span', { style: 'white-space:nowrap;display:inline-flex;gap:14px' }, h('button', { class: 'linkbtn', onclick: function () { ui.done = t; ui.edit = null; U.rerender(); window.scrollTo(0, 0); } }, 'Mark done'), h('button', { class: 'linkbtn', onclick: function () { ui.edit = t; ui.done = null; U.rerender(); window.scrollTo(0, 0); } }, 'Edit')) : ''];
+          can(2) ? h('span', { style: 'white-space:nowrap;display:inline-flex;gap:14px' }, h('button', { class: 'linkbtn', onclick: function () { ui.done = t; ui.edit = null; U.rerender(); window.GHGoForm(); } }, 'Mark done'), h('button', { class: 'linkbtn', onclick: function () { ui.edit = t; ui.done = null; U.rerender(); window.GHGoForm(); } }, 'Edit')) : ''];
       }), []), can(3) ? h('div', { class: 'row' }, h('button', { class: 'linkbtn', onclick: function (e) { if (e.target.dataset.sure !== '1') { e.target.dataset.sure = '1'; e.target.textContent = 'Click again to remove all ' + L.length + ' tasks in ' + s; return; }
         Promise.all(L.map(function (t) { return db().doc('mech_task/' + t.id).delete(); })).then(function () { G.audit('Maintenance section removed', s, L.length + ' tasks'); U.toast('Removed ' + s + '.'); }).catch(K.fail); } }, 'Remove this section')) : null));
   });
@@ -6174,7 +6182,7 @@ function vReg(v) {
       K.btn('Download (Excel)', function () { K.xlsx('Mechanical-register.xlsx', { Mechanical: list.map(function (e) { return { Equipment: e.name, Area: e.area || '', Type: e.type || '', 'Make / model': e.make || '', Serial: e.serial || '', Capacity: e.cap || '', Installed: e.installed || '', 'Last overhaul': e.last || '', 'Next overhaul': e.next || '', Condition: e.cond || '', Note: e.note || '' }; }) }); })),
     K.table(['Equipment', 'Area', 'Type', 'Make / model', 'Open jobs', 'Next overhaul', 'Condition', ''], shown.map(function (e) { var jobs = S.tasks.filter(function (t) { return norm(t.equip) === norm(e.name); }), bad = jobs.filter(function (t) { return status(t)[0] === 'bad'; }).length;
       return [e.name, e.area || '', e.type || '', e.make || '', jobs.length ? jobs.length + (bad ? ' · ' + bad + ' overdue' : '') : '', e.next ? h('span', { class: e.next <= today() ? 'el-flag' : null, text: e.next }) : '', e.cond || '',
-        G.level('mech') >= 2 ? h('span', { style: 'white-space:nowrap;display:inline-flex;gap:14px' }, h('button', { class: 'linkbtn', onclick: function () { ui.medit = e; U.rerender(); window.scrollTo(0, 0); } }, 'Edit'), can(3) ? h('button', { class: 'linkbtn', style: 'color:#d9534f', onclick: function (ev) { if (ev.target.dataset.sure !== '1') { ev.target.dataset.sure = '1'; ev.target.textContent = 'Click again to remove'; return; } db().doc('mech_equip/' + e.id).delete().then(function () { G.audit('Mechanical equipment removed', e.name); }).catch(K.fail); } }, 'Remove') : null) : '']; }), [], { empty: 'No mechanical equipment yet.' })));
+        G.level('mech') >= 2 ? h('span', { style: 'white-space:nowrap;display:inline-flex;gap:14px' }, h('button', { class: 'linkbtn', onclick: function () { ui.medit = e; U.rerender(); window.GHGoForm(); } }, 'Edit'), can(3) ? h('button', { class: 'linkbtn', style: 'color:#d9534f', onclick: function (ev) { if (ev.target.dataset.sure !== '1') { ev.target.dataset.sure = '1'; ev.target.textContent = 'Click again to remove'; return; } db().doc('mech_equip/' + e.id).delete().then(function () { G.audit('Mechanical equipment removed', e.name); }).catch(K.fail); } }, 'Remove') : null) : '']; }), [], { empty: 'No mechanical equipment yet.' })));
 }
 
 /* for the company dashboard */
