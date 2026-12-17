@@ -7757,10 +7757,14 @@ function renderDash() {
       h('select', { id: 'dShift', 'aria-label': 'Shift', onchange: function (e) { ui.dashShift = e.target.value; renderDash(); } }, [['all', 'Both shifts'], ['Day', 'Day shift'], ['Night', 'Night shift']].map(function (o) { return h('option', { value: o[0], selected: ui.dashShift === o[0] ? true : null, text: o[1] }); })),
       h('select', { id: 'dCrew', 'aria-label': 'Shift in-charge', onchange: function (e) { ui.dashCrew = e.target.value; renderDash(); } }, [h('option', { value: '', text: 'All in-charges' })].concat(Object.keys(crews).sort().map(function (c) { return h('option', { value: c, selected: ui.dashCrew === c ? true : null, text: c }); })))]
       : (function () { var dm = dashMonths(); var opt = function (sel) { return dm.all.map(function (m) { return h('option', { value: m, selected: m === sel ? true : null, text: mLabel(m) }); }); };
-        return [h('label', { for: 'dmFrom', class: 'muted', text: 'From month' }), h('select', { id: 'dmFrom', onchange: function (e) { ui.dashMFrom = e.target.value; ui.dashMTo = ui.dashMTo || dm.to; renderDash(); } }, opt(dm.from)),
-          h('label', { for: 'dmTo', class: 'muted', text: 'To month' }), h('select', { id: 'dmTo', onchange: function (e) { ui.dashMTo = e.target.value; ui.dashMFrom = ui.dashMFrom || dm.from; renderDash(); } }, opt(dm.to)),
-          h('button', { onclick: function () { ui.dashMFrom = ui.dashMTo = null; renderDash(); } }, 'Whole ' + ui.fy),
-          h('button', { onclick: function () { ui.dashMFrom = ui.dashMTo = ui.month; ui.dashSel = null; renderDash(); } }, 'Only ' + (ui.month ? mLabel(ui.month) : 'this month'))]; })());
+        var single = !ui.dashMRange && ui.dashMFrom && ui.dashMFrom === ui.dashMTo ? ui.dashMFrom : '', cur = ui.dashMRange ? '__range' : (single || (ui.dashMFrom || ui.dashMTo ? '__range' : ''));
+        if (cur === '__range') ui.dashMRange = true;
+        var one = h('select', { id: 'dmOne', 'aria-label': 'Month', onchange: function (e) { var v = e.target.value; ui.dashSel = null; if (v === '__range') { ui.dashMRange = true; var fm = fyMonths(ui.fy).filter(function (m) { return dm.all.indexOf(m) >= 0; }); ui.dashMFrom = fm[0] || dm.from; ui.dashMTo = fm[fm.length - 1] || dm.to; } else if (!v) { ui.dashMRange = false; ui.dashMFrom = ui.dashMTo = null; } else { ui.dashMRange = false; ui.dashMFrom = ui.dashMTo = v; } renderDash(); } },
+          [h('option', { value: '', selected: cur === '' ? true : null, text: 'Whole ' + ui.fy })].concat(dm.all.slice().reverse().map(function (m) { return h('option', { value: m, selected: m === cur ? true : null, text: mLabel(m) }); })).concat([h('option', { value: '__range', selected: cur === '__range' ? true : null, text: 'Range of months…' })]));
+        var out = [h('label', { for: 'dmOne', class: 'muted', text: 'Month' }), one];
+        if (cur === '__range') out = out.concat([h('label', { for: 'dmFrom', class: 'muted', text: 'From' }), h('select', { id: 'dmFrom', onchange: function (e) { ui.dashMFrom = e.target.value; ui.dashMTo = dm.to; if (ui.dashMTo < ui.dashMFrom) ui.dashMTo = ui.dashMFrom; renderDash(); } }, opt(dm.from)),
+          h('label', { for: 'dmTo', class: 'muted', text: 'To' }), h('select', { id: 'dmTo', onchange: function (e) { ui.dashMTo = e.target.value; ui.dashMFrom = dm.from; if (ui.dashMFrom > ui.dashMTo) ui.dashMFrom = ui.dashMTo; renderDash(); } }, opt(dm.to))]);
+        return out; })());
   var chips = h('div', { class: 'row kpichips' }, h('span', { class: 'muted', text: 'Show:' }), KPIS.map(function (x) {
     var on = ui.dashK.indexOf(x.k) >= 0;
     return h('button', { class: 'kchip', 'aria-pressed': on ? 'true' : 'false', onclick: function () { if (on) ui.dashK = ui.dashK.filter(function (k) { return k !== x.k; }); else ui.dashK = KPIS.map(function (y) { return y.k; }).filter(function (k) { return k === x.k || ui.dashK.indexOf(k) >= 0; }); try { localStorage.setItem('gh-dash-kpis', JSON.stringify(ui.dashK)); } catch (e) {} renderDash(); } }, x.l); }),
@@ -8327,7 +8331,7 @@ function renderAll() {
     if (keepFocus) GHX.focusRestore(keepFocus);
   } catch (e) { console.error(e); var v = $('v-' + ui.tab); v.appendChild(h('div', { class: 'banner', text: 'Something went wrong drawing this view: ' + e.message })); }
 }
-$('fySel').addEventListener('change', function (e) { ui.fy = e.target.value; ui.dashMFrom = ui.dashMTo = null; var ms = fyMonths(ui.fy); ui.month = ms.filter(function (m) { return S.months[m]; }).slice(-1)[0] || ms.slice(-1)[0]; ui.from = ui.to = null; renderAll(); });
+$('fySel').addEventListener('change', function (e) { ui.fy = e.target.value; ui.dashMFrom = ui.dashMTo = null; ui.dashMRange = false; var ms = fyMonths(ui.fy); ui.month = ms.filter(function (m) { return S.months[m]; }).slice(-1)[0] || ms.slice(-1)[0]; ui.from = ui.to = null; renderAll(); });
 $('monthSel').addEventListener('change', function (e) { ui.month = e.target.value; if (ui.dashView === 'monthly') ui.dashSel = ui.month; ui.from = ui.to = null; renderAll(); });
 $('tabs').addEventListener('click', function (e) { var b = e.target.closest('button[data-tab]'); if (b) goTab(b.getAttribute('data-tab')); });
 function sideOpen(o) { $('side').classList.toggle('open', o); $('scrim').classList.toggle('open', o); $('menuBtn').setAttribute('aria-expanded', o ? 'true' : 'false'); }
