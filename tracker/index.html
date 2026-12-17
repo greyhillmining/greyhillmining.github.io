@@ -425,6 +425,17 @@ h1{font-size:20px}
     }
     return out;
   }
+  // SUMMARY sheet: "WET FEEDED" (next to "CURRENT WET STOCK"), value in the row below the heading.
+  function parseSummaryWet(X, wb) {
+    var name = findSheet(wb, /^SUMMARY$/i), R = rows(X, wb, name), o = {}; if (!R) return o;
+    for (var i = 0; i < Math.min(R.length, 40); i++) (R[i] || []).forEach(function (v, j) {
+      var t = txt(v).toUpperCase(), below = num((R[i + 1] || [])[j]);
+      if (below === null) return;
+      if (/^WET FEED/.test(t) && o.wetFeed === undefined) o.wetFeed = below;
+      if (/WET STOCK/.test(t) && o.wetStock === undefined) o.wetStock = below;
+    });
+    return o;
+  }
   // WEEK-1..WEEK-n sheets carry the wet feed to the dryer per shift (column headed "WET FEEDS IN TONS").
   function parseWetFeeds(X, wb) {
     var out = {};
@@ -743,6 +754,7 @@ h1{font-size:20px}
     var warn = [], kind = detect(wb), res = { kind: kind, warnings: warn };
     if (kind === 'logsheet') {
       res.shifts = parseShifts(X, wb, warn);
+      var sw = parseSummaryWet(X, wb); if (sw.wetFeed !== undefined) res.wetFeedTotal = sw.wetFeed; if (sw.wetStock !== undefined) res.wetStock = sw.wetStock;
       var wf = parseWetFeeds(X, wb); if (Object.keys(wf).length) res.shifts.forEach(function (o) { var v = wf[o.date + '|' + o.shift]; if (v !== undefined) o.wetFeed = v; });
       res.month = dominantMonth(res.shifts.map(function (s) { return s.date; }));
       var dt = parseDowntimes(X, wb, res.month); res.downtimes = dt.rows; res.downtimeSummary = dt.summary;
@@ -7293,7 +7305,7 @@ function calc(M) {
   var r = { month: M, hasShifts: !!(md && md.shifts && md.shifts.length), hasAny: !!(md || S.history[M]) };
   if (r.hasShifts) {
     var sh = md.shifts, g = function (k) { return function (s) { return s[k]; }; };
-    r.runHrs = sum(sh, g('wetRun')); r.dryRunHrs = sum(sh, g('dryRun')); r.wetT = sum(sh, g('wetT')); r.dryT = sum(sh, g('dryT')); r.wetFeed = sum(sh, g('wetFeed'));
+    r.runHrs = sum(sh, g('wetRun')); r.dryRunHrs = sum(sh, g('dryRun')); r.wetT = sum(sh, g('wetT')); r.dryT = sum(sh, g('dryT')); r.wetFeed = sum(sh, g('wetFeed')); if (r.wetFeed === null && md.wetFeedTotal !== null && md.wetFeedTotal !== undefined) r.wetFeed = md.wetFeedTotal;
     r.milled = sum(sh, g('milled')); r.oreTC = mean(sh, g('oreTC')); r.oreMoist = mean(sh, g('oreMoist')); r.feedRate = mean(sh, g('feedRate'));
     r.cakeTC = mean(sh, g('cakeTC')); r.cell6TC = mean(sh, g('cell6TC')); r.cell6Max = Math.max.apply(null, sh.map(function (s) { return s.cell6TC || 0; }));
     var c6 = sh.map(function (s) { return s.cell6TC; }).filter(function (v) { return v; }); r.cell6Min = c6.length ? Math.min.apply(null, c6) : null; r.cell6Max = c6.length ? Math.max.apply(null, c6) : null;
@@ -8259,7 +8271,7 @@ var KPI_MAP = [[/^ORE GRADE/, 'oreTC'], [/^ORE MOISTURE/, 'oreMoist'], [/^FEED R
 async function commit(p) {
   var at = new Date().toISOString(), ok = true, w = [];
   if (p.kind === 'logsheet') {
-    w.push(save('months/' + p.month, { month: p.month, shifts: p.shifts, downtimes: p.downtimes, downtimeSummary: p.downtimeSummary, kpi: p.kpi, file: p.file, at: at }));
+    w.push(save('months/' + p.month, { month: p.month, shifts: p.shifts, wetFeedTotal: p.wetFeedTotal === undefined ? null : p.wetFeedTotal, wetStock: p.wetStock === undefined ? null : p.wetStock, downtimes: p.downtimes, downtimeSummary: p.downtimeSummary, kpi: p.kpi, file: p.file, at: at }));
     p.cum.forEach(function (m) { w.push(save('history/' + m.month, Object.assign({}, S.history[m.month] || {}, m, { src: 'logsheet', file: p.file, at: at }))); });
     var tg = Object.assign({}, S.targets[p.month] || {});
     p.kpi.forEach(function (k) { var nm = k.kpi.toUpperCase(); KPI_MAP.forEach(function (q) { if (q[0].test(nm) && k.target !== null && !tg['_manual_' + q[1]]) tg[q[1]] = k.target; }); });
