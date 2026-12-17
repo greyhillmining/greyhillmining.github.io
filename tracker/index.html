@@ -2646,6 +2646,7 @@ var css3d = [
 document.head.appendChild(h('style', { id: 'ghVis3d' }, css3d));
 /* ---- v69 "magic": fonts, 3D selected states, depth on buttons, soft page glow ---- */
 var cssMagic = [
+  'html main,html main *{--gc:#1f9aa3!important}',
   'html .tile .v,html .hd-k .v{font-weight:700;font-size:23px;letter-spacing:-.01em;font-variant-numeric:tabular-nums}',
   'html h1,html h2,html h3,html .sec-h h2{font-family:var(--display);letter-spacing:.01em}',
   /* soft glow behind the page */
@@ -2674,10 +2675,16 @@ var cssMagic = [
   '.gh-in{animation:ghIn .6s cubic-bezier(.2,.7,.2,1) both}@keyframes ghIn{from{opacity:0;transform:perspective(900px) rotateX(-24deg) translateY(14px) scale(.96)}to{opacity:1}}',
   /* figure boxes: everything centred, equal heights in a row */
   'html .tiles{align-items:stretch}',
-  'html .tile,html .hd-k{text-align:center;justify-items:center;align-content:center;padding:14px 16px 14px 18px}',
-  'html .tile .k,html .hd-k .k{width:100%;text-align:center}',
+  'html .tile,html .hd-k{display:flex;flex-direction:column;align-items:stretch;text-align:center;padding:12px 14px 12px 18px;min-height:112px}',
+  'html .tile .k,html .hd-k .k{width:100%;text-align:left;margin-bottom:4px}',
+  'html .tile .v,html .hd-k .v{flex:1 0 auto;align-content:center}',
   'html .tile .v,html .hd-k .v{width:100%;text-align:center;display:flex;justify-content:center;align-items:baseline;gap:3px;flex-wrap:wrap}',
   'html .tile .d,html .hd-k .d{width:100%;justify-content:center;text-align:center}',
+  /* Initial Capitals instead of all capitals on labels, headings and buttons */
+  'html .side .gh:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .subh:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html table.perm tr.grp td:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .dp-co:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .dp-meta .k:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .kv .k:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .sec-h h2:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .tile .k:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .card h3:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html th:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .pill:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .xparties .k:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .hd-sec:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .hd-k .k:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html #pgban .pb-k:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .hx-k:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .hx-chip span:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .kchip:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .seg button:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .hd-seg button:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .side nav.tabs button:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html main button:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *),html .el-nav button:not(:is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) *){text-transform:capitalize}',
+  'html :is(#v-elec,#v-mech,#v-elecentry,#v-mechentry) :is(.sec-h h2,.tile .k,.card h3,th,.pill){text-transform:none}',
+  'html input,html select,html textarea,html option{text-transform:none}',
+  'html .hd-k>:not(.k),html .tile>:not(.k),html .hd-k .d *,html .tile .d *{text-transform:none}',
   /* the same look on every page: pressed buttons, tables, inputs, cards */
   'html main button[aria-pressed=true]:not(.kchip),html main .hd-seg button[aria-pressed=true]{color:#fff;border-color:transparent;background:linear-gradient(180deg,color-mix(in srgb,var(--gc,var(--accent)) 78%,#fff),var(--gc,var(--accent)) 55%,color-mix(in srgb,var(--gc,var(--accent)) 82%,#000));box-shadow:inset 0 1px 0 rgba(255,255,255,.4),inset 0 -2px 0 rgba(0,0,0,.16),0 5px 12px -5px color-mix(in srgb,var(--gc,var(--accent)) 80%,#000);text-shadow:0 1px 1px rgba(0,0,0,.2)}',
   'html main button:not(.primary):not([aria-pressed=true]):not(.kchip){box-shadow:inset 0 1px 0 var(--hl),0 1px 2px rgba(16,24,28,.08),0 2px 5px -3px rgba(16,24,28,.18);transition:transform .15s,box-shadow .15s}',
@@ -2695,6 +2702,7 @@ document.head.appendChild(h('style', { id: 'ghMagic' }, cssMagic));
 var shadowCss = [
   ':host{--f-body:"Plus Jakarta Sans","Montserrat",system-ui,sans-serif;--f-mono:"Sora","Montserrat",system-ui,sans-serif;font-family:var(--f-body)}',
   'h1,h2,h3{font-family:"Sora","Montserrat",system-ui,sans-serif}',
+  '.eyebrow,.lab,th,.tabs button,.chip,h2,h3{text-transform:capitalize}',
   '.kpi{border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 1px 2px rgba(16,24,28,.06),0 4px 10px -4px rgba(16,24,28,.14),0 16px 28px -18px rgba(16,24,28,.32);transition:transform .25s,box-shadow .25s}',
   '.kpi:hover{transform:translateY(-3px);box-shadow:inset 0 1px 0 rgba(255,255,255,.8),0 2px 4px rgba(16,24,28,.08),0 12px 22px -8px rgba(16,24,28,.24),0 30px 44px -24px rgba(16,24,28,.4)}',
   '.kpi{text-align:center}.kpi .v,.v{font:700 20px/1.1 var(--f-mono);letter-spacing:-.01em}',
@@ -2724,17 +2732,17 @@ if (!reduce) {
 var SEEN = {}, NUMRE = /-?\d[\d,]*(\.\d+)?/;
 function countUp(el, key) {
   var txt = el.textContent, m = txt.match(NUMRE); if (!m) return;
-  if (SEEN[key] === txt) return; var first = SEEN[key] === undefined; SEEN[key] = txt;
+  if (el._ghAnim || SEEN[key] === txt) return; var first = SEEN[key] === undefined; SEEN[key] = txt;
   var card = el.closest('.tile,.hd-k'); if (card && first) card.classList.add('gh-in');
   if (reduce || el.children.length) return;
   var target = parseFloat(m[0].replace(/,/g, '')), dec = m[1] ? m[1].length - 1 : 0, pre = txt.slice(0, m.index), post = txt.slice(m.index + m[0].length), comma = m[0].indexOf(',') >= 0;
   if (!isFinite(target) || Math.abs(target) < 2) return;
-  var t0 = performance.now(), D = 700;
+  var t0 = performance.now(), D = 700; el._ghAnim = true;
   (function step(now) {
-    if (!el.isConnected || el.textContent.indexOf(pre) !== 0) return;
+    if (!el.isConnected || el.textContent.indexOf(pre) !== 0) { el._ghAnim = false; return; }
     var p = Math.min(1, (now - t0) / D), e = 1 - Math.pow(1 - p, 3), v = target * e;
     var s = comma ? v.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }) : v.toFixed(dec);
-    el.textContent = p < 1 ? pre + s + post : txt; if (p < 1) requestAnimationFrame(step);
+    el.textContent = p < 1 ? pre + s + post : txt; if (p < 1) requestAnimationFrame(step); else el._ghAnim = false;
   })(t0);
 }
 function scanFigures(root) {
