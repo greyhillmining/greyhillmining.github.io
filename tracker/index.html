@@ -425,6 +425,26 @@ h1{font-size:20px}
     }
     return out;
   }
+  // WEEK-1..WEEK-n sheets carry the wet feed to the dryer per shift (column headed "WET FEEDS IN TONS").
+  function parseWetFeeds(X, wb) {
+    var out = {};
+    wb.SheetNames.forEach(function (name) {
+      if (!/^WEEK\s*-?\s*\d+$/i.test(name.trim())) return;
+      var R = rows(X, wb, name); if (!R) return;
+      var fc = -1, hr = -1;
+      for (var i = 0; i < Math.min(R.length, 6) && fc < 0; i++) (R[i] || []).forEach(function (v, j) { if (fc < 0 && /WET\s*FEED/i.test(txt(v))) { fc = j; hr = i; } });
+      if (fc < 0) return;
+      var date = null;
+      for (var k = hr + 1; k < R.length; k++) {
+        var r = R[k] || [], a = txt(r[0]).toUpperCase();
+        if (a === 'SUM' || a === 'AVERAGE') break;
+        var d = isoDate(X, r[0]); if (d) date = d;
+        var sh = txt(r[1]).toUpperCase(); if (!date || !/^[DN]/.test(sh)) continue;
+        var v = num(r[fc]); if (v !== null) out[date + '|' + (sh[0] === 'D' ? 'Day' : 'Night')] = v;
+      }
+    });
+    return out;
+  }
   function parseDowntimes(X, wb, dom) {
     var name = findSheet(wb, /^PO\s*&\s*DOWNTIMES$/i); var R = rows(X, wb, name); if (!R) return { rows: [], summary: [] };
     var out = [], date = null, summary = [], inSum = false;
@@ -723,6 +743,7 @@ h1{font-size:20px}
     var warn = [], kind = detect(wb), res = { kind: kind, warnings: warn };
     if (kind === 'logsheet') {
       res.shifts = parseShifts(X, wb, warn);
+      var wf = parseWetFeeds(X, wb); if (Object.keys(wf).length) res.shifts.forEach(function (o) { var v = wf[o.date + '|' + o.shift]; if (v !== undefined) o.wetFeed = v; });
       res.month = dominantMonth(res.shifts.map(function (s) { return s.date; }));
       var dt = parseDowntimes(X, wb, res.month); res.downtimes = dt.rows; res.downtimeSummary = dt.summary;
       res.cum = parseCum(X, wb, res.month);
@@ -7658,13 +7679,13 @@ async function importRecon(wb, fname) {
 // ---------- MAIN DASHBOARD ----------
 var KPIS = [
   { k: 'wetT', l: 'Wet production', u: 't', d: 1, agg: 'sum', tgt: 'wetT', good: true },
-  { k: 'wetFeed', l: 'Wet feeder', u: 't', d: 1, agg: 'sum', good: true },
+  { k: 'wetFeed', l: 'Wet feeder', u: 't', d: 3, agg: 'sum', good: true },
   { k: 'cakeMoist', l: 'Moisture', u: '%', d: 2, agg: 'avg', good: false },
   { k: 'dryT', l: 'Dry production', u: 't', d: 1, agg: 'sum', tgt: 'dryT', good: true },
+  { k: 'grossT', l: 'Gross production', u: 't', d: 3, agg: 'sum', good: true },
   { k: 'cyclone', l: 'Cyclone', u: 't', d: 3, agg: 'sum', good: true },
   { k: 'bagfilter', l: 'Bag filter', u: 't', d: 3, agg: 'sum', good: true },
   { k: 'floorDust', l: 'Floor dust', u: 't', d: 3, agg: 'sum', good: true },
-  { k: 'grossT', l: 'Gross production', u: 't', d: 3, agg: 'sum', good: true },
   { k: 'runHrs', l: 'Running hours', u: 'h', d: 1, agg: 'sum', tgt: 'runHrs', good: true },
   { k: 'downHrs', l: 'Downtime', u: 'h', d: 1, agg: 'sum', good: false, dl: 'Downtime logged' },
   { k: 'util', l: 'Utilisation', u: '%', d: 1, agg: 'ratio', good: true },
@@ -7674,13 +7695,16 @@ var KPIS = [
   { k: 'cakeTC', l: 'Concentrate grade', u: '% TC', d: 2, agg: 'avg', tgt: 'concTC', good: true },
   { k: 'recovery', l: 'Carbon recovery', u: '%', d: 1, agg: 'ratio', tgt: 'recovery', good: true },
   { k: 'massPull', l: 'Mass pull', u: '%', d: 2, agg: 'ratio', good: true },
-  { k: 'dispatched', l: 'Dispatched', u: 't', d: 0, agg: 'sum', good: true }
+  { k: 'dispatched', l: 'Dispatched', u: 't', d: 0, agg: 'sum', good: true },
+
 ];
 var KMAP = {}; KPIS.forEach(function (x) { KMAP[x.k] = x; });
 (function () { try { var s = JSON.parse(localStorage.getItem('gh-dash-kpis') || 'null'); if (Array.isArray(s) && s.length) ui.dashK = s.filter(function (k) { return KMAP[k]; }); } catch (e) {} })();
 if (!ui.dashK || !ui.dashK.length) ui.dashK = ['dryT', 'milled', 'runHrs', 'recovery', 'cakeTC', 'downHrs'];
 ui.dashView = ui.dashView || 'daily'; ui.dashShift = ui.dashShift || 'all'; ui.dashCrew = ui.dashCrew || '';
 function daysIn(m) { return new Date(+m.slice(0, 4), +m.slice(5, 7), 0).getDate(); }
+/* Moisture as the logsheet SUMMARY works it out: (wet feed − gross production) ÷ wet feed. Without a wet feed figure, the average cake moisture is used. */
+function moistOf(wf, gross, cake) { if (wf === null || wf === undefined) return cake; return wf > 0 ? (wf - (gross || 0)) / wf * 100 : null; }
 function dailyPoints(M) {
   var md = S.months[M]; if (!md || !md.shifts || !md.shifts.length) return null;
   var sh = md.shifts.filter(function (s) { return (ui.dashShift === 'all' || s.shift === ui.dashShift) && (!ui.dashCrew || s.crew === ui.dashCrew); });
@@ -7695,7 +7719,7 @@ function dailyPoints(M) {
       feedRate: d.wetRun ? d.milled / d.wetRun : null, oreTC: d.oreTC || null, cakeTC: d.cakeTC || null,
       recovery: d.wetT && d.cakeTC && d.milled && d.oreTC ? d.wetT * d.cakeTC / (d.milled * d.oreTC) * 100 : null, massPull: d.wetT && d.milled ? d.wetT / d.milled * 100 : null, dispatched: disp[d.date] || 0,
       cyclone: (d.cycloneKg || 0) / 1000, bagfilter: (d.bagKg || 0) / 1000, floorDust: (d.dustKg || 0) / 1000, cakeMoist: d.cakeMoist || null, wetFeed: d.wetFeed === undefined ? null : d.wetFeed };
-    p.v.grossT = (d.dryT || 0) + p.v.cyclone + p.v.bagfilter + p.v.floorDust;
+    p.v.grossT = (d.dryT || 0) + p.v.cyclone + p.v.bagfilter + p.v.floorDust; p.v.cakeMoist = moistOf(p.v.wetFeed, p.v.grossT, p.v.cakeMoist);
     var t = S.targets[M] || {}, n = daysIn(M);
     p.t = {}; KPIS.forEach(function (x) { var tv = x.tgt ? t[x.tgt] : undefined; if (tv === undefined || tv === null || tv === '') return; p.t[x.k] = x.agg === 'sum' ? tv / n : tv; });
     return p;
@@ -7715,7 +7739,7 @@ function monthlyPoints(fy) {
     p.v = { dryT: r.dryT, wetT: r.wetT, milled: r.milled, runHrs: r.runHrs, downHrs: r.downHrs, util: r.util === null ? null : r.util * 100, feedRate: r.feedRate, oreTC: r.oreTC, cakeTC: r.cakeTC,
       recovery: r.recovery === null ? null : r.recovery * 100, massPull: r.massPull === null ? null : r.massPull * 100, dispatched: r.dispatched,
       cyclone: r.cyclone, bagfilter: r.bagfilter, floorDust: r.floorDust, cakeMoist: r.cakeMoist || null, wetFeed: r.wetFeed };
-    p.v.grossT = (r.dryT || 0) + (r.cyclone || 0) + (r.bagfilter || 0) + (r.floorDust || 0);
+    p.v.grossT = (r.dryT || 0) + (r.cyclone || 0) + (r.bagfilter || 0) + (r.floorDust || 0); p.v.cakeMoist = moistOf(p.v.wetFeed, p.v.grossT, p.v.cakeMoist);
     var t = S.targets[r.month] || {}; p.t = {}; KPIS.forEach(function (x) { if (x.tgt && t[x.tgt] !== undefined && t[x.tgt] !== null && t[x.tgt] !== '') p.t[x.k] = t[x.tgt]; });
     return p;
   });
@@ -7725,6 +7749,10 @@ function aggregate(pts, x) {
   var S1 = function (f) { return sum(pts, f); };
   var v;
   if (x.agg === 'sum') v = S1(function (p) { return p.v[x.k]; });
+  else if (x.k === 'cakeMoist') {
+    var wp = pts.filter(function (p) { return p.v.wetFeed > 0; }), wf = sum(wp, function (p) { return p.v.wetFeed; });
+    v = wp.length ? (wf - sum(wp, function (p) { return p.v.grossT; })) / wf * 100 : (vals.length ? sum(vals, function (p) { return p.v.cakeMoist; }) / vals.length : null);
+  }
   else if (pts.shifts && x.agg !== 'sum') {
     var sh = pts.shifts, g = function (k) { return function (q) { return q[k]; }; };
     var run = sum(sh, g('wetRun')), wet = sum(sh, g('wetT')), mil = sum(sh, g('milled')), ore = mean(sh, g('oreTC')), cake = mean(sh, g('cakeTC'));
@@ -7733,14 +7761,12 @@ function aggregate(pts, x) {
     else if (x.k === 'oreTC') v = ore; else if (x.k === 'cakeTC') v = cake;
     else if (x.k === 'recovery') v = wet && cake && mil && ore ? wet * cake / (mil * ore) * 100 : null;
     else if (x.k === 'massPull') v = wet && mil ? wet / mil * 100 : null;
-    else if (x.k === 'cakeMoist') v = mean(sh, g('cakeMoist'));
   }
   else if (x.k === 'util') { v = div(S1(function (p) { return p.v.runHrs; }), S1(function (p) { return p.tgtHrs || (p.raw && p.raw.targetHrs) || null; })); v = v === null ? null : v * 100; }
   else if (x.k === 'feedRate') v = div(S1(function (p) { return p.v.runHrs ? p.v.milled : null; }), S1(function (p) { return p.v.milled ? p.v.runHrs : null; }));
   else if (x.k === 'recovery') { v = div(S1(function (p) { return p.v.recovery !== null ? p.v.wetT * p.v.cakeTC : null; }), S1(function (p) { return p.v.recovery !== null ? p.v.milled * p.v.oreTC : null; })); v = v === null ? null : v * 100; }
   else if (x.k === 'massPull') { v = div(S1(function (p) { return p.v.wetT ? p.v.wetT : null; }), S1(function (p) { return p.v.wetT ? p.v.milled : null; })); v = v === null ? null : v * 100; }
   else if (x.k === 'oreTC') v = div(S1(function (p) { return p.v.oreTC && p.v.milled ? p.v.oreTC * p.v.milled : null; }), S1(function (p) { return p.v.oreTC && p.v.milled ? p.v.milled : null; }));
-  else if (x.k === 'cakeMoist') v = vals.length ? sum(vals, function (p) { return p.v.cakeMoist; }) / vals.length : null;
   else if (x.k === 'cakeTC') v = div(S1(function (p) { return p.v.cakeTC && p.v.dryT ? p.v.cakeTC * p.v.dryT : null; }), S1(function (p) { return p.v.cakeTC && p.v.dryT ? p.v.dryT : null; }));
   var tp = pts.filter(function (p) { return p.t[x.k] !== undefined; }), t = null;
   if (tp.length) t = x.agg === 'sum' ? sum(tp, function (p) { return p.t[x.k]; }) : sum(tp, function (p) { return p.t[x.k]; }) / tp.length;
