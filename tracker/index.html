@@ -16,7 +16,7 @@
 <title>Greyhill Tracker</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&family=Rajdhani:wght@600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Sora:wght@500;600;700;800&family=Montserrat:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&family=Rajdhani:wght@600;700&display=swap">
 <style>
 /* Layout: sticky control bar, report laid out as numbered MPR sections (the order of the monthly PowerPoint), tabs for analysis and data. */
 :root {
@@ -26,8 +26,8 @@
   --fg: #111314; --muted: #5b6366; --accent: #17808a; --accent-ink: #ffffff; --accent-soft: #dff1f2;
   --good: #2e7d4f; --warn: #a76a00; --bad: #b3362f; --good-soft:#e1f0e6; --warn-soft:#f6ecd6; --bad-soft:#f6dfdc;
   --c1: #17808a; --c2: #4a4f52; --c3: #c07a2c; --c4: #6b5ea8; --c5: #29a9b2; --c6: #9b4f63;
-  --display: "Montserrat", "Segoe UI", system-ui, sans-serif;
-  --body: "Montserrat", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --display: "Sora", "Montserrat", "Segoe UI", system-ui, sans-serif;
+  --body: "Plus Jakarta Sans", "Montserrat", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   --r: 6px;
   --panel: var(--surface); --ink: var(--fg); --chip: var(--surface-2); --ok: var(--good); --f-display: var(--display); --f-body: var(--body); --f-mono: var(--mono);
@@ -2617,7 +2617,7 @@ new MutationObserver(decorateSignIn).observe(document.body, { childList: true, s
 decorateSignIn();
 /* ---- depth & motion: 3D tiles and cards, display numerals, count-up figures (v44) ---- */
 var css3d = [
-  ':root{--num:"Rajdhani","Montserrat",system-ui,sans-serif;--sh1:0 1px 2px rgba(16,24,28,.06),0 4px 10px -4px rgba(16,24,28,.14),0 16px 28px -18px rgba(16,24,28,.32);--sh2:0 2px 4px rgba(16,24,28,.08),0 12px 22px -8px rgba(16,24,28,.24),0 30px 44px -24px rgba(16,24,28,.40);--hl:rgba(255,255,255,.9)}',
+  ':root{--num:"Sora","Rajdhani","Montserrat",system-ui,sans-serif;--sh1:0 1px 2px rgba(16,24,28,.06),0 4px 10px -4px rgba(16,24,28,.14),0 16px 28px -18px rgba(16,24,28,.32);--sh2:0 2px 4px rgba(16,24,28,.08),0 12px 22px -8px rgba(16,24,28,.24),0 30px 44px -24px rgba(16,24,28,.40);--hl:rgba(255,255,255,.9)}',
   '@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--sh1:0 1px 2px rgba(0,0,0,.5),0 6px 14px -6px rgba(0,0,0,.7),0 18px 30px -18px rgba(0,0,0,.9);--sh2:0 2px 6px rgba(0,0,0,.55),0 16px 28px -10px rgba(0,0,0,.8),0 34px 50px -24px rgba(0,0,0,.95);--hl:rgba(255,255,255,.07)}}',
   ':root[data-theme="dark"]{--sh1:0 1px 2px rgba(0,0,0,.5),0 6px 14px -6px rgba(0,0,0,.7),0 18px 30px -18px rgba(0,0,0,.9);--sh2:0 2px 6px rgba(0,0,0,.55),0 16px 28px -10px rgba(0,0,0,.8),0 34px 50px -24px rgba(0,0,0,.95);--hl:rgba(255,255,255,.07)}',
   /* tiles */
@@ -2644,6 +2644,39 @@ var css3d = [
   '@media print{html .tile,html .hd-k,html .card,html .hd-card{box-shadow:none;transform:none!important;background:#fff}html .tile .v,html .hd-k .v,html .sec-h h2{color:#000;background:none}}'
 ].join('\n');
 document.head.appendChild(h('style', { id: 'ghVis3d' }, css3d));
+/* ---- v69 "magic": fonts, 3D selected states, depth on buttons, soft page glow ---- */
+var cssMagic = [
+  'html .tile .v,html .hd-k .v{font-weight:700;font-size:25px;letter-spacing:-.01em;font-variant-numeric:tabular-nums}',
+  'html h1,html h2,html h3,html .sec-h h2{font-family:var(--display);letter-spacing:.01em}',
+  /* soft glow behind the page */
+  'main{background:radial-gradient(1100px 520px at 12% -8%,color-mix(in srgb,var(--accent) 9%,transparent),transparent 62%),radial-gradient(900px 480px at 100% 0%,color-mix(in srgb,var(--gc,var(--accent)) 7%,transparent),transparent 60%)}',
+  /* KPI chips: raised 3D pills, pressed ones glow */
+  'html .kchip{transition:transform .18s cubic-bezier(.2,.7,.2,1),box-shadow .18s,background .2s;box-shadow:inset 0 1px 0 var(--hl),0 1px 2px rgba(16,24,28,.08),0 3px 6px -3px rgba(16,24,28,.18)}',
+  'html .kchip:hover{transform:translateY(-2px);box-shadow:inset 0 1px 0 var(--hl),0 6px 14px -6px rgba(16,24,28,.35)}',
+  'html .kchip:active{transform:translateY(1px) scale(.98)}',
+  'html .kchip[aria-pressed=true]{color:#fff;border-color:transparent;background:linear-gradient(180deg,color-mix(in srgb,var(--gc,var(--accent)) 78%,#fff),var(--gc,var(--accent)) 55%,color-mix(in srgb,var(--gc,var(--accent)) 80%,#000));box-shadow:inset 0 1px 0 rgba(255,255,255,.45),inset 0 -2px 0 rgba(0,0,0,.18),0 6px 14px -6px color-mix(in srgb,var(--gc,var(--accent)) 80%,#000),0 0 0 3px color-mix(in srgb,var(--gc,var(--accent)) 18%,transparent);text-shadow:0 1px 1px rgba(0,0,0,.25)}',
+  /* Daily / Monthly switch and primary buttons */
+  'html .seg{box-shadow:inset 0 2px 4px rgba(0,0,0,.08);border-radius:10px;padding:2px;gap:2px;background:color-mix(in srgb,var(--surface) 85%,var(--bg))}',
+  'html .seg button{border-radius:8px;transition:background .2s,box-shadow .2s,transform .15s}',
+  'html .seg button[aria-pressed=true]{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 75%,#fff),var(--accent));box-shadow:inset 0 1px 0 rgba(255,255,255,.4),0 3px 8px -3px color-mix(in srgb,var(--accent) 80%,#000);color:#fff}',
+  'html button.primary{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 78%,#fff),var(--accent) 60%,color-mix(in srgb,var(--accent) 85%,#000));border-color:transparent;box-shadow:inset 0 1px 0 rgba(255,255,255,.4),inset 0 -2px 0 rgba(0,0,0,.15),0 4px 10px -4px color-mix(in srgb,var(--accent) 70%,#000);transition:transform .15s,box-shadow .15s}',
+  'html button.primary:hover{transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),inset 0 -2px 0 rgba(0,0,0,.15),0 8px 16px -6px color-mix(in srgb,var(--accent) 70%,#000)}',
+  'html button.primary:active{transform:translateY(1px);box-shadow:inset 0 2px 4px rgba(0,0,0,.25)}',
+  /* selected day / month: lifted row and glassy banner */
+  'html tr.clk{transition:transform .2s,box-shadow .2s,background .2s}',
+  'html tr.clk:hover td{background:color-mix(in srgb,var(--accent) 6%,var(--surface))}',
+  'html tr.hl{position:relative;z-index:1;transform:translateY(-1px) scale(1.005);box-shadow:0 10px 22px -10px color-mix(in srgb,var(--accent) 70%,#000)}',
+  'html tr.hl td{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 22%,var(--surface)),color-mix(in srgb,var(--accent) 12%,var(--surface)))!important;font-weight:600}',
+  'html .banner.selbar{border:0;border-radius:12px;background:linear-gradient(120deg,color-mix(in srgb,var(--accent) 18%,var(--surface)),color-mix(in srgb,var(--accent) 6%,var(--surface)));box-shadow:inset 0 1px 0 var(--hl),0 10px 24px -14px color-mix(in srgb,var(--accent) 80%,#000);backdrop-filter:blur(6px)}',
+  /* charts sit on a raised panel */
+  'html .card canvas{filter:drop-shadow(0 1px 0 var(--hl))}',
+  /* tiles: a figure that appears or changes flips in (see .gh-in) */
+  '.gh-in{animation:ghIn .6s cubic-bezier(.2,.7,.2,1) both}@keyframes ghIn{from{opacity:0;transform:perspective(900px) rotateX(-24deg) translateY(14px) scale(.96)}to{opacity:1}}',
+  '@media (prefers-reduced-motion: reduce){html .gh-in{animation:none!important}html .kchip:hover,html tr.hl{transform:none}}',
+  '@media print{main{background:none}html .kchip[aria-pressed=true]{color:#000;background:#eee;box-shadow:none}}'
+].join('\n');
+document.head.appendChild(h('style', { id: 'ghMagic' }, cssMagic));
+
 /* pointer tilt with a soft sheen (mouse and pen only) */
 if (!reduce) {
   var tiltEl = null;
@@ -2685,7 +2718,8 @@ function scanFigures(root) {
 new MutationObserver(function (ms) { var go = false; ms.forEach(function (m) { if (m.addedNodes.length) go = true; }); if (go) { clearTimeout(scanFigures.t); scanFigures.t = setTimeout(function () { scanFigures(document); }, 30); } }).observe(document.body, { childList: true, subtree: true });
 /* charts: same type, rounded 3D-ish bars */
 (function chartLook() { if (!window.Chart) { if ((chartLook.n = (chartLook.n || 0) + 1) < 40) setTimeout(chartLook, 250); return; }
-  try { Chart.defaults.font.family = '"Montserrat", system-ui, sans-serif'; Chart.defaults.elements.bar.borderRadius = 6; Chart.defaults.elements.bar.borderSkipped = 'start'; Chart.defaults.elements.line.tension = 0.35; Chart.defaults.elements.point.radius = 3; Chart.defaults.elements.point.hoverRadius = 6; } catch (e) {} })();
+  try { Chart.defaults.font.family = '"Plus Jakarta Sans", "Montserrat", system-ui, sans-serif';
+    Chart.register({ id: 'ghDepth', beforeDatasetDraw: function (c) { var x = c.ctx; x.save(); x.shadowColor = 'rgba(16,24,28,.28)'; x.shadowBlur = 10; x.shadowOffsetY = 5; }, afterDatasetDraw: function (c) { c.ctx.restore(); } }); Chart.defaults.elements.bar.borderRadius = 6; Chart.defaults.elements.bar.borderSkipped = 'start'; Chart.defaults.elements.line.tension = 0.35; Chart.defaults.elements.point.radius = 3; Chart.defaults.elements.point.hoverRadius = 6; } catch (e) {} })();
 window.GHVis = { hero: hero, updateBanner: updateBanner, COL: COL, sortGroups: sortGroups };
 })();
 
