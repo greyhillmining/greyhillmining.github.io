@@ -213,5 +213,5 @@
   var dt = null;
   window.addEventListener('ghdb:change', function () { if (!live() || !L.dirty().length) return; clearTimeout(dt); dt = setTimeout(function () { syncNow(false); }, 1200); });
   document.addEventListener('visibilitychange', function () { if (!document.hidden && live()) syncNow(false); });
-  window.GHSync = { syncNow: syncNow, openDialog: openDialog, live: live };
+  window.GHSync = { syncNow: syncNow, openDialog: openDialog, live: live, fileRpc: function (fn, args) { return live() ? rpc(fn, args) : Promise.reject(new Error('Not connected to the shared data')); } };
 })();
