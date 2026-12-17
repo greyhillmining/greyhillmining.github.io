@@ -5162,7 +5162,7 @@ var T = {
       { k: 'milled', h: 'Ore milled (t)', t: 'num', gx: 520, ex: 400 }, { k: 'oreTC', h: 'Ore grade (%TC)', t: 'num', gx: 9.8, ex: 8.5 }, { k: 'oreMoist', h: 'Ore moisture (%)', t: 'num', gx: 6.2, ex: 6 },
       { k: 'feedRate', h: 'Feed rate (t/h)', t: 'num', gx: 45, ex: 40 }, { k: 'wetRun', h: 'Wet plant running (h)', t: 'num', gx: 11.5, ex: 11 }, { k: 'wetDown', h: 'Wet plant downtime (h)', t: 'num', gx: 0.5, ex: 1 },
       { k: 'dryRun', h: 'Dryer running (h)', t: 'num', gx: 10, ex: 10 }, { k: 'dryDown', h: 'Dryer downtime (h)', t: 'num', gx: 2, ex: 2 },
-      { k: 'wetT', h: 'Wet concentrate (t)', t: 'num', gx: 21, ex: 18 }, { k: 'wetFeed', h: 'Wet feeder to dryer (t)', t: 'num', gx: 20.5, ex: 17.5, n: 'Wet cake fed into the dryer this shift' }, { k: 'dryT', h: 'Dry production (t)', t: 'num', gx: 18.4, ex: 15 }, { k: 'cakeTC', h: 'Concentrate grade (%TC)', t: 'num', gx: 96.4, ex: 95 },
+      { k: 'wetT', h: 'Wet concentrate (t)', t: 'num', gx: 21, ex: 18 }, { k: 'wetFeed', h: 'Wet feeded (t)', t: 'num', gx: 20.5, ex: 17.5, n: 'Wet feeded to the dryer this shift (logsheet WEEK sheets: WET FEEDS IN TONS)' }, { k: 'dryT', h: 'Dry production (t)', t: 'num', gx: 18.4, ex: 15 }, { k: 'cakeTC', h: 'Concentrate grade (%TC)', t: 'num', gx: 96.4, ex: 95 },
       { k: 'cakeMoist', h: 'Cake moisture (%)', t: 'num', gx: 14, ex: 15 }, { k: 'p50', h: '+50 mesh (t)', t: 'num', gx: 6.1, ex: 5 }, { k: 'p80', h: '+80 mesh (t)', t: 'num', gx: 7.3, ex: 6 }, { k: 'm80', h: '−80 mesh (t)', t: 'num', gx: 5, ex: 4 },
       { k: 'cycloneKg', h: 'Cyclone (kg)', t: 'num', gx: 300, ex: '' }, { k: 'bagKg', h: 'Bag filter (kg)', t: 'num', gx: 150, ex: '' }, { k: 'dustKg', h: 'Floor dust (kg)', t: 'num', gx: 50, ex: '' },
       { k: 'lime', h: 'Lime (kg)', t: 'num', gx: 780, ex: '' }, { k: 'lupromin', h: 'Collector (L)', t: 'num', gx: 130, ex: '' }, { k: 'luprofroth', h: 'Frother (L)', t: 'num', gx: 78, ex: '' }, { k: 'coal', h: 'Coal / fuel for dryer (t)', t: 'num', gx: 2.1, ex: '' }] },
@@ -7630,7 +7630,7 @@ function applyHighlight() {
     setTimeout(function () { els.forEach(function (e) { e.classList.remove('hl'); }); }, 6000);
   }, 120);
 }
-var SH_FIELDS = [['target', 'Target h'], ['wetRun', 'Wet run h'], ['wetDown', 'Wet downtime h'], ['dryRun', 'Dryer run h'], ['dryDown', 'Dryer downtime h'], ['milled', 'Milled t'], ['feedRate', 'Feed rate t/h'], ['wetT', 'Wet production t'], ['wetFeed', 'Wet feeder t'], ['dryT', 'Dry production t'], ['p50', '+50 mesh t'], ['p80', '+80 mesh t'], ['m80', '−80 mesh t'], ['oreTC', 'Ore %TC'], ['cakeTC', 'Filter cake %TC'], ['cell6TC', 'Cleaner #6 %TC']];
+var SH_FIELDS = [['target', 'Target h'], ['wetRun', 'Wet run h'], ['wetDown', 'Wet downtime h'], ['dryRun', 'Dryer run h'], ['dryDown', 'Dryer downtime h'], ['milled', 'Milled t'], ['feedRate', 'Feed rate t/h'], ['wetT', 'Wet production t'], ['wetFeed', 'Wet feeded t'], ['dryT', 'Dry production t'], ['p50', '+50 mesh t'], ['p80', '+80 mesh t'], ['m80', '−80 mesh t'], ['oreTC', 'Ore %TC'], ['cakeTC', 'Filter cake %TC'], ['cell6TC', 'Cleaner #6 %TC']];
 var ST_FIELDS = [['cumDry', 'Cumulative dry production t'], ['dispatched', 'Dispatched t'], ['dryStock', 'Dry stock t'], ['highMoistTotal', 'High moisture stock t'], ['byStock', 'By-product stock t'], ['totalStock', 'Total stock t'], ['shortfall', 'Shortfall t']];
 var PW_FIELDS = [['kwh', 'Consumption kWh'], ['kva', 'Max demand kVA'], ['unitCharge', 'Energy charge TZS'], ['kvaCharge', 'Demand charge TZS'], ['tzs', 'Payable TZS'], ['runHrs', 'Running hours']];
 function shiftChecks(s) {
@@ -7780,7 +7780,7 @@ async function importRecon(wb, fname) {
 // ---------- MAIN DASHBOARD ----------
 var KPIS = [
   { k: 'wetT', l: 'Wet production', u: 't', d: 1, agg: 'sum', tgt: 'wetT', good: true },
-  { k: 'wetFeed', l: 'Wet feeder', u: 't', d: 3, agg: 'sum', good: true },
+  { k: 'wetFeed', l: 'Wet feeded', u: 't', d: 3, agg: 'sum', good: true },
   { k: 'cakeMoist', l: 'Moisture', u: '%', d: 2, agg: 'avg', good: false },
   { k: 'dryT', l: 'Dry production', u: 't', d: 1, agg: 'sum', tgt: 'dryT', good: true },
   { k: 'grossT', l: 'Gross production', u: 't', d: 3, agg: 'sum', good: true },
@@ -8411,7 +8411,7 @@ function editNotes() {
 }
 function editMonth() {
   var M = ui.month; if (!M) return h('div'); var hi = S.history[M] || {};
-  var F = [['targetHrs', 'Targeted hours'], ['runHrs', 'Running hours'], ['oreTC', 'Ore grade % TC'], ['oreMoist', 'Ore moisture %'], ['feedRate', 'Feed rate t/h'], ['milled', 'Milled t'], ['concTC', 'Concentrate % TC'], ['wetT', 'Wet production t'], ['wetFeed', 'Wet feeder t'], ['dryT', 'Dry production t'], ['cyclone', 'Cyclone t'], ['bagfilter', 'Bag filter t'], ['floorDust', 'Floor dust t'], ['redry', 'Re-dry t']];
+  var F = [['targetHrs', 'Targeted hours'], ['runHrs', 'Running hours'], ['oreTC', 'Ore grade % TC'], ['oreMoist', 'Ore moisture %'], ['feedRate', 'Feed rate t/h'], ['milled', 'Milled t'], ['concTC', 'Concentrate % TC'], ['wetT', 'Wet production t'], ['wetFeed', 'Wet feeded t'], ['dryT', 'Dry production t'], ['cyclone', 'Cyclone t'], ['bagfilter', 'Bag filter t'], ['floorDust', 'Floor dust t'], ['redry', 'Re-dry t']];
   return h('div', { class: 'sec', id: 'monthfig' }, secHead('M', 'Monthly totals · ' + mLabel(M, true), S.months[M] ? 'This month has shift records, so the report uses them. These totals feed the FY trend only where shift data is missing.' : 'No shift records for this month: the report uses these totals. Enter missing figures (moisture, feed rate) here.'),
     h('div', { class: 'formgrid' }, F.map(function (f) { return field('m_' + f[0], f[1], hi[f[0]]); })),
     h('div', { class: 'row' }, h('button', { class: 'primary', disabled: !canWrite && !!db, onclick: function () { var o = Object.assign({}, hi, { src: hi.src || 'manual', month: M }); F.forEach(function (f) { var v = readNum('m_' + f[0]); if (v === null) delete o[f[0]]; else o[f[0]] = v; }); save('history/' + M, o).then(function (ok) { toast(ok ? 'Monthly totals saved' : 'Kept for this visit'); }); } }, 'Save totals')));
