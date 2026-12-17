@@ -359,6 +359,95 @@ h1{font-size:20px}
 <script src="lib/chart-4.4.1.umd.min.js"></script>
 <script src="lib/xlsx-0.18.5.full.min.js"></script>
 <script>
+// Original uploaded files, kept byte-for-byte so anyone can download exactly what was uploaded.
+// Local copy in IndexedDB on this device; on the shared (live) link also on the server, via GHSync.fileRpc.
+(function () {
+  var DBN = 'gh-upload-files', ST = 'f', dbp = null;
+  function idb() {
+    if (dbp) return dbp;
+    dbp = new Promise(function (res) {
+      try {
+        var r = indexedDB.open(DBN, 1);
+        r.onupgradeneeded = function () { r.result.createObjectStore(ST, { keyPath: 'id' }); };
+        r.onsuccess = function () { res(r.result); };
+        r.onerror = function () { res(null); };
+      } catch (e) { res(null); }
+    });
+    return dbp;
+  }
+  function tx(mode, fn) {
+    return idb().then(function (d) {
+      if (!d) return null;
+      return new Promise(function (res) {
+        try { var t = d.transaction(ST, mode), st = t.objectStore(ST), out = fn(st); t.oncomplete = function () { res(out && out.result !== undefined ? out.result : null); }; t.onerror = function () { res(null); }; }
+        catch (e) { res(null); }
+      });
+    });
+  }
+  function getLocal(id) { return tx('readonly', function (st) { return st.get(id); }); }
+  function putLocal(rec) { return tx('readwrite', function (st) { return st.put(rec); }); }
+  function allLocal() { return tx('readonly', function (st) { return st.getAll(); }); }
+  function remote() { return window.GHSync && window.GHSync.fileRpc && window.GHSync.live && window.GHSync.live() ? window.GHSync.fileRpc : null; }
+  function toB64(blob) {
+    return blob.arrayBuffer().then(function (buf) {
+      var b = new Uint8Array(buf), s = '', CH = 0x8000;
+      for (var i = 0; i < b.length; i += CH) s += String.fromCharCode.apply(null, b.subarray(i, i + CH));
+      return btoa(s);
+    });
+  }
+  function fromB64(b64, type) { var s = atob(b64), b = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return new Blob([b], { type: type || 'application/octet-stream' }); }
+  function upload(rec) {
+    var rpc = remote(); if (!rpc) return Promise.resolve(false);
+    return toB64(rec.blob).then(function (b64) {
+      return rpc('gh_file_put', { p_id: rec.id, p_name: rec.name, p_mime: rec.type || '', p_b64: b64, p_by: rec.by || '' });
+    }).then(function () { rec.synced = true; return putLocal(rec).then(function () { return true; }); })
+      .catch(function () { return false; });
+  }
+  var MAX = 20 * 1024 * 1024;
+  var api = {
+    MAX: MAX,
+    // Keep a file under an id (the upload register id). Resolves true when stored (locally at least).
+    put: function (id, file, by) {
+      if (!file || !id) return Promise.resolve(false);
+      if (file.size > MAX) return Promise.resolve(false);
+      var rec = { id: id, name: file.name, type: file.type || '', size: file.size, at: new Date().toISOString(), by: by || '', blob: file, synced: false };
+      return putLocal(rec).then(function () { upload(rec); return true; });
+    },
+    // Get the original file as a Blob with its name: this device first, then the server.
+    get: function (id) {
+      return getLocal(id).then(function (rec) {
+        if (rec && rec.blob) return { name: rec.name, blob: rec.blob };
+        var rpc = remote(); if (!rpc) return null;
+        return rpc('gh_file_get', { p_id: id }).then(function (rows) {
+          var r = rows && rows[0]; if (!r) return null;
+          var blob = fromB64(r.b64, r.mime);
+          putLocal({ id: id, name: r.name, type: r.mime, size: blob.size, at: r.uploaded_at, blob: blob, synced: true });
+          return { name: r.name, blob: blob };
+        });
+      });
+    },
+    // Send any files that were stored while offline.
+    flush: function () {
+      if (!remote()) return Promise.resolve(0);
+      return allLocal().then(function (all) {
+        var todo = (all || []).filter(function (r) { return !r.synced; });
+        return todo.reduce(function (p, r) { return p.then(function () { return upload(r); }); }, Promise.resolve()).then(function () { return todo.length; });
+      });
+    },
+    download: function (id, fallbackName) {
+      return api.get(id).then(function (f) {
+        if (!f) { window.GHApp && window.GHApp.toast('The original file is not stored for this upload. Files are kept for uploads made from 17 Dec 2026.'); return; }
+        window.GHApp.saveFile(f.name || fallbackName || 'upload', f.blob);
+      }).catch(function (e) { window.GHApp && window.GHApp.toast('Could not fetch the file: ' + (e.message || e)); });
+    }
+  };
+  window.GHFiles = api;
+  setTimeout(function () { api.flush(); }, 8000);
+  window.addEventListener('online', function () { api.flush(); });
+})();
+
+</script>
+<script>
 // Grey Hill plant workbook parser. Works in the browser (global XLSX) and in node (pass XLSX).
 (function (root) {
   var MONTHS = ['JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AUGUST','SEPTEMBER','OCTOBER','NOVEMBER','DECEMBER'];
@@ -8218,7 +8307,7 @@ function renderData() {
   // uploads history
   var ups = S.uploads.slice().sort(function (a, b) { return (b.at || '').localeCompare(a.at || ''); });
   v.appendChild(h('div', { class: 'sec', id: 'history' }, secHead('H', 'Upload history', ups.length + ' uploads.'),
-    ups.length ? table([{ t: 'Uploaded', f: function (u) { return u.at ? new Date(u.at).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''; } }, { t: 'File', f: function (u) { return u.file; } }, { t: 'Type', f: function (u) { return KIND[u.kind] || u.kind; } }, { t: 'Covers', f: function (u) { return u.summary || ''; } }, { t: 'Errors', n: 1, f: function (u) { return (u.issues || []).filter(function (i) { return i.sev === 'error'; }).length; } }, { t: 'Warnings', n: 1, f: function (u) { return (u.issues || []).filter(function (i) { return i.sev !== 'error'; }).length; } }], ups, { max: 320 }) : emptyState('Nothing uploaded yet.')));
+    ups.length ? table([{ t: 'Uploaded', f: function (u) { return u.at ? new Date(u.at).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''; } }, { t: 'By', f: function (u) { return u.byName || (window.GHX && window.GHX.names ? (window.GHX.names() || {})[u.by] : '') || '—'; } }, { t: 'File', f: function (u) { return u.file; } }, { t: 'Original file', f: function (u) { return u.hasFile ? h('button', { class: 'kchip', title: 'Download the file exactly as it was uploaded', onclick: function () { window.GHFiles.download(u.id, u.file); } }, '↓ Download') : h('span', { class: 'muted', text: 'not kept' }); } }, { t: 'Type', f: function (u) { return KIND[u.kind] || u.kind; } }, { t: 'Covers', f: function (u) { return u.summary || ''; } }, { t: 'Errors', n: 1, f: function (u) { return (u.issues || []).filter(function (i) { return i.sev === 'error'; }).length; } }, { t: 'Warnings', n: 1, f: function (u) { return (u.issues || []).filter(function (i) { return i.sev !== 'error'; }).length; } }], ups, { max: 320 }) : emptyState('Nothing uploaded yet.')));
   // editors
   v.appendChild(editTargets()); v.appendChild(editNotes()); v.appendChild(editMonth()); v.appendChild(editSettings());
 }
@@ -8239,7 +8328,7 @@ async function handleFiles(fl) {
     try {
       var buf = await f.arrayBuffer(); var wb = XLSX.read(buf, { type: 'array' });
       if (isReconBook(wb)) { await importRecon(wb, f.name); continue; }
-      var res = GHParser.parseWorkbook(XLSX, wb); res.file = f.name;
+      var res = GHParser.parseWorkbook(XLSX, wb); res.file = f.name; res.fileObj = f;
       if (!res.kind && window.GHGrader && window.GHGrader.isStockBook(wb.SheetNames)) { toGrader.push(f); continue; }
       if (!res.kind) { ui.pending.push({ file: f.name, failed: 'This workbook does not match the logsheet, FP stock reconciliation or ALC plant layout. Sheets found: ' + wb.SheetNames.join(', ') }); continue; }
       ui.pending.push(res);
@@ -8268,6 +8357,7 @@ function previewCard(p, idx) {
     h('div', { class: 'row' }, h('button', { class: 'primary', onclick: function (e) { e.target.disabled = true; commit(p).then(function () { ui.pending.splice(ui.pending.indexOf(p), 1); renderAll(); }); } }, 'Save to app'), h('button', { onclick: function () { ui.pending.splice(idx, 1); renderData(); } }, 'Discard')));
 }
 var KPI_MAP = [[/^ORE GRADE/, 'oreTC'], [/^ORE MOISTURE/, 'oreMoist'], [/^FEED RATE/, 'feedRate'], [/^MILLED ORE/, 'milled'], [/^FILTER CAKE/, 'concTC'], [/^PLANT RUNNING/, 'runHrs'], [/PRODUCTION \/ WET/, 'wetT'], [/PRODUCTION \/ DRY/, 'dryT'], [/^MASS RECOVERY/, 'recovery']];
+function upName() { try { var X = window.GHX && window.GHX.state ? window.GHX.state() : null; if (X && X.op && X.op.name) return X.op.name; var n = X && X.names && me ? X.names[me] : ''; return n || ''; } catch (e) { return ''; } }
 async function commit(p) {
   var at = new Date().toISOString(), ok = true, w = [];
   if (p.kind === 'logsheet') {
@@ -8294,7 +8384,9 @@ async function commit(p) {
   }
   var res = await Promise.all(w); ok = res.every(function (x) { return x; });
   var id = 'u' + Date.now().toString(36);
-  await save('uploads/' + id, { file: p.file, kind: p.kind, at: at, by: me || null, month: p.month || (p.stock && p.stock.date ? p.stock.date.slice(0, 7) : null) || (p.sections && p.sections.month) || null, stockDate: p.stock ? p.stock.date : null, summary: summarize(p), issues: p.issues.slice(0, 200) });
+  var byName = upName();
+  var kept = p.fileObj && window.GHFiles ? await window.GHFiles.put(id, p.fileObj, byName) : false;
+  await save('uploads/' + id, { hasFile: !!kept, size: p.fileObj ? p.fileObj.size : null, byName: byName, file: p.file, kind: p.kind, at: at, by: me || null, month: p.month || (p.stock && p.stock.date ? p.stock.date.slice(0, 7) : null) || (p.sections && p.sections.month) || null, stockDate: p.stock ? p.stock.date : null, summary: summarize(p), issues: p.issues.slice(0, 200) });
   if (p.month) { ui.month = p.month; ui.fy = fyOf(p.month); }
   toast(ok ? 'Saved ' + p.file : 'Shown for this visit; not saved');
 }
